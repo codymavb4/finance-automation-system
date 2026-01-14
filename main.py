@@ -263,12 +263,49 @@ def generate_reporting(sh):
     # --- OUTPUT DASHBOARD ---
     try:
         ws_dash = sh.worksheet("Dashboard")
-        ws_dash.clear() 
+        sheet_exists = True
     except gspread.exceptions.WorksheetNotFound:
         ws_dash = sh.add_worksheet("Dashboard", 100, 20)
+        sheet_exists = False
     
     # ⚠️ CRITICO: Capturar ID numérico de la hoja
     sheet_id = ws_dash.id 
+
+    # --- 0. CLEANUP CHARTS (Evitar duplicados) ---
+    if sheet_exists:
+        print("🧹 Buscando gráficos antiguos para eliminar...")
+        try:
+            # Construir URL API V4
+            url = f"https://sheets.googleapis.com/v4/spreadsheets/{sh.id}"
+            params = {'fields': 'sheets(properties(sheetId),charts(chartId))'}
+            
+            # Request autenticado via gspread client
+            res = sh.client.request('get', url, params=params).json()
+            
+            delete_requests = []
+            if 'sheets' in res:
+                for sheet in res['sheets']:
+                    # Filtrar por el ID de nuestra hoja Dashboard
+                    if sheet['properties']['sheetId'] == sheet_id and 'charts' in sheet:
+                        for chart in sheet['charts']:
+                            chart_id = chart['chartId']
+                            delete_requests.append({
+                                "deleteEmbeddedObject": {
+                                    "objectId": chart_id
+                                }
+                            })
+            
+            if delete_requests:
+                sh.batch_update({'requests': delete_requests})
+                print(f"🗑️ Se eliminaron {len(delete_requests)} gráficos antiguos.")
+            else:
+                print("✨ No se encontraron gráficos antiguos.")
+                
+        except Exception as e:
+            print(f"⚠️ Error limpiando gráficos: {e}")
+        
+        # Limpiar celdas despues de eliminar objetos
+        ws_dash.clear() 
 
     # 1. Escribir Datos
     total_balance = df['Monto'].sum()
@@ -359,7 +396,7 @@ def generate_reporting(sh):
                     "title": "Balance Mensual y Acumulado",
                     "basicChart": {
                         "chartType": "COLUMN",
-                        "legendPosition": "BOTTOM_LEGEND",
+                        "legendPosition": "RIGHT_LEGEND", # Updated as requested
                         "axis": [
                             {"position": "BOTTOM_AXIS", "title": "Mes"},
                             {"position": "LEFT_AXIS", "title": "Monto"}
@@ -369,10 +406,10 @@ def generate_reporting(sh):
                                 "sourceRange": {
                                     "sources": [{
                                         "sheetId": sheet_id,
-                                        "startRowIndex": 5,
+                                        "startRowIndex": 4, # Include Header (Row 5)
                                         "endRowIndex": 4 + len_b,
                                         "startColumnIndex": 4, # E
-                                        "endColumnIndex": 5    # F (exclusivo) -> E
+                                        "endColumnIndex": 5    # F
                                     }]
                                 }
                             }
@@ -381,10 +418,10 @@ def generate_reporting(sh):
                             {
                                 "series": {
                                     "sourceRange": {
-                                        # Ingresos (F)
+                                        # Ingresos (F) - Include Header
                                         "sources": [{
                                             "sheetId": sheet_id,
-                                            "startRowIndex": 5,
+                                            "startRowIndex": 4, # Include Header (Row 5 corresponds to 'Ingresos')
                                             "endRowIndex": 4 + len_b,
                                             "startColumnIndex": 5, # F
                                             "endColumnIndex": 6
@@ -396,10 +433,10 @@ def generate_reporting(sh):
                             {
                                 "series": {
                                     "sourceRange": {
-                                        # Gastos (G)
+                                        # Gastos (G) - Include Header
                                         "sources": [{
                                             "sheetId": sheet_id,
-                                            "startRowIndex": 5,
+                                            "startRowIndex": 4, # Include Header (Row 5 corresponds to 'Gastos')
                                             "endRowIndex": 4 + len_b,
                                             "startColumnIndex": 6, # G
                                             "endColumnIndex": 7
@@ -414,9 +451,9 @@ def generate_reporting(sh):
                 "position": {
                     "overlayPosition": {
                         "anchorCell": {
-                            "sheetId": sheet_id, # CRITICO: ID VINCULADO
-                            "rowIndex": 21, # Row 22 (Debajo del anterior aprox)
-                            "columnIndex": 10 # Col K (Index 10) - Moved to avoid overlap
+                            "sheetId": sheet_id, 
+                            "rowIndex": 21, 
+                            "columnIndex": 10 # Col K
                         },
                         "widthPixels": 600,
                         "heightPixels": 350
