@@ -16,6 +16,8 @@ CATEGORY_MAP = {
     'sueldo': 'Ingresos',
     'nomina': 'Ingresos',
     'deposito': 'Ingresos',
+    'venta': 'Ingresos',
+    'cobro': 'Ingresos',
     'transferencia': 'Ingresos', # Cuidado, puede ser gasto transferido
     'uber': 'Transporte',
     'cabify': 'Transporte',
@@ -27,19 +29,24 @@ CATEGORY_MAP = {
     'mercado': 'Alimentacion',
     'coto': 'Alimentacion',
     'carrefour': 'Alimentacion',
+    'pan': 'Alimentacion',
     'rappi': 'Comida',
     'pedidosya': 'Comida',
     'restaurant': 'Comida',
     'cena': 'Comida',
     'almuerzo': 'Comida',
+    'lomit': 'Comida',
     'luz': 'Servicios',
     'agua': 'Servicios',
     'gas': 'Servicios',
     'internet': 'Servicios',
     'telefono': 'Servicios',
     'celular': 'Servicios',
+    'seguro': 'Servicios',
+    'arreglo': 'Servicios',
     'cine': 'Entretenimiento',
     'netflix': 'Entretenimiento',
+    'suscripcion': 'Entretenimiento',
     'spotify': 'Entretenimiento',
     'gym': 'Salud',
     'farmacia': 'Salud'
@@ -75,19 +82,24 @@ def smart_parse_row(row_values):
         # 1. Detección de Fecha
         if not parsed['fecha']:
             dt = dateparser.parse(item, languages=['es', 'en'])
-            if dt and dt.year > 2000: # Filtro básico antiruido
+            # Filtro básico antiruido: año debe ser razonable (evita que 8500 sea año 8500)
+            if dt and 2000 < dt.year < 2100:
                 parsed['fecha'] = dt
                 continue # Consumido
         
         # 2. Detección de Monto (Regex)
         # Busca números, opcionalmente con signos negativos y moneda
-        # Ej: $1500, -500, 10.50
+        # Ej: $1500, -500, 10.50, 1.200
         if parsed['monto'] is None:
             # Limpiar simbolos moneda
-            clean_item = item.replace('$', '').replace('€', '').replace(',', '.')
+            # Asumimos formato LATAM: puntos mil separadores, coma decimal (si la hay)
+            clean_item = item.replace('$', '').replace('€', '')
+            # Eliminamos puntos (miles) y reemplazamos coma por punto (decimal python)
+            clean_item_num = clean_item.replace('.', '').replace(',', '.')
+            
             try:
                 # Intento directo float
-                val = float(clean_item)
+                val = float(clean_item_num)
                 parsed['monto'] = val
                 continue
             except ValueError:
