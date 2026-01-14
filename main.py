@@ -220,7 +220,7 @@ def run_etl_process(sh):
     return True
 
 def generate_reporting(sh):
-    """Genera el Dashboard con Tablas y Gráficos Nativos."""
+    """Genera el Dashboard con Tablas y Gráficos Nativos (Fixed)."""
     ws_db = sh.worksheet("Base_Datos_Historica")
     data = ws_db.get_all_records()
     df = pd.DataFrame(data)
@@ -235,9 +235,8 @@ def generate_reporting(sh):
     # --- Pre-Cálculo de Tablas ---
 
     # Tabla A: Gastos por Categoría (Para Torta)
-    # Filtramos solo gastos (negativos)
     gastos_df = df[df['Monto'] < 0].copy()
-    gastos_df['Monto'] = gastos_df['Monto'].abs() # Positivo para la torta
+    gastos_df['Monto'] = gastos_df['Monto'].abs() 
     category_group = gastos_df.groupby('Categoría')['Monto'].sum().sort_values(ascending=False).reset_index()
     
     table_a_rows = [['Categoría', 'Total Gastado']]
@@ -247,10 +246,9 @@ def generate_reporting(sh):
     # Tabla B: Evolución Mensual (Para Columnas)
     monthly_stats = df.groupby('Mes_Año')['Monto'].agg(
         Ingresos=lambda x: x[x>0].sum(),
-        Gastos=lambda x: x[x<0].sum(), # Se mantiene negativo
+        Gastos=lambda x: x[x<0].sum(), 
         Neto='sum'
     ).reset_index()
-    # Ordenar cronológicamente (asumiendo formato YYYY-MM)
     monthly_stats = monthly_stats.sort_values('Mes_Año')
 
     table_b_rows = [['Mes', 'Ingresos', 'Gastos', 'Balance']]
@@ -265,43 +263,42 @@ def generate_reporting(sh):
     # --- OUTPUT DASHBOARD ---
     try:
         ws_dash = sh.worksheet("Dashboard")
-        ws_dash.clear() # Limpiar todo (datos y charts viejos)
+        ws_dash.clear() 
     except gspread.exceptions.WorksheetNotFound:
         ws_dash = sh.add_worksheet("Dashboard", 100, 20)
     
-    dash_id = ws_dash.id
+    # ⚠️ CRITICO: Capturar ID numérico de la hoja
+    sheet_id = ws_dash.id 
 
     # 1. Escribir Datos
-    # Titulo Principal
     total_balance = df['Monto'].sum()
     ws_dash.update(values=[[f"DASHBOARD FINANCIERO - Balance Total: ${total_balance:,.2f}"]], range_name='A1')
     ws_dash.format("A1", {"textFormat": {"bold": True, "fontSize": 14}})
 
-    # Escribir Tabla A (A5)
     ws_dash.update(values=[["GASTOS POR CATEGORÍA"]], range_name='A4')
     ws_dash.format("A4", {"textFormat": {"bold": True}})
     ws_dash.update(values=table_a_rows, range_name='A5')
     
-    # Escribir Tabla B (E5)
     ws_dash.update(values=[["EVOLUCIÓN MENSUAL"]], range_name='E4')
     ws_dash.format("E4", {"textFormat": {"bold": True}})
     ws_dash.update(values=table_b_rows, range_name='E5')
 
-    # 2. Generar Gráficos (Batch Update)
-    print("🎨 Generando Gráficos Nativos...")
+    # 2. Generar Gráficos
+    print("🎨 Generando Gráficos Nativos (Fixed)...")
     
-    # Dimensiones de Tabla A
-    len_a = len(table_a_rows)
-    # Rango Data A: A6:B(5+len_a-1) -> StartRow=5, EndRow=5+len_a-1
-    
-    # Dimensiones de Tabla B
-    len_b = len(table_b_rows)
-    # Rango Labels B (Meses): E6:E(5+len_b-1)
-    # Rango Serie 1 (Ingresos): F6:F...
-    # Rango Serie 2 (Gastos): G6:G...
-
     requests = []
 
+    # Datos Tabla A (Pie)
+    # Header: Row 4 (0-index), Data start: Row 5. 
+    # Escribimos en A5 (GSpread 1-based) -> Row Index 4 (Header), 5 (Data start)
+    # Wait: gspread update range_name='A5'. 
+    # Row 1=0. Row 5=4.
+    # So Header is at index 4. Data starts at index 5.
+    
+    len_a = len(table_a_rows) # Header + N filas
+    # Data Range (Values): Start Row 5. End Row 5 + (len_a - 1). 
+    # Example: 1 header + 1 data. len_a=2. data is row 5. end row 6.
+    
     # --- CHART 1: PIE (Distribución Gastos) ---
     requests.append({
         "addChart": {
@@ -310,59 +307,56 @@ def generate_reporting(sh):
                     "title": "Distribución de Gastos",
                     "pieChart": {
                         "legendPosition": "RIGHT_LEGEND",
-                        "threeDimensional": True
+                        "threeDimensional": True,
+                        "domain": {
+                            "sourceRange": {
+                                "sources": [{
+                                    "sheetId": sheet_id,
+                                    "startRowIndex": 5,
+                                    "endRowIndex": 4 + len_a, # hasta final de tabla
+                                    "startColumnIndex": 0, # A
+                                    "endColumnIndex": 1    # B (exclusivo) -> A
+                                }]
+                            }
+                        },
+                        "series": {
+                            "sourceRange": {
+                                "sources": [{
+                                    "sheetId": sheet_id,
+                                    "startRowIndex": 5,
+                                    "endRowIndex": 4 + len_a,
+                                    "startColumnIndex": 1, # B
+                                    "endColumnIndex": 2    # C (exclusivo) -> B
+                                }]
+                            }
+                        }
                     }
                 },
                 "position": {
                     "overlayPosition": {
-                        "anchorCell": {"rowIndex": 5, "columnIndex": 2}, # C6 (Aprox derecha de tabla A)
-                        "widthPixels": 400,
+                        "anchorCell": {
+                            "sheetId": sheet_id, # CRITICO: ID VINCULADO
+                            "rowIndex": 4, # Row 5 (Visualmente D5)
+                            "columnIndex": 3 # Col D
+                        }, 
+                        "widthPixels": 450,
                         "heightPixels": 300
                     }
                 }
             }
         }
     })
-    # Definir Data Sources para el Chart 1 (Pie)
-    # Labels: A6:A...
-    # Values: B6:B...
-    # Ajuste de indices (0-based):
-    # Header en row 5 (index 4). Data empieza en row 6 (index 5).
-    # Tabla A tiene len_a filas. Header es 1. Data es len_a-1.
-    end_row_a = 5 + len_a - 1
+
+    # Datos Tabla B (Column)
+    # Header en E5 -> Index 4. Data start Index 5.
+    len_b = len(table_b_rows)
     
-    requests[0]["addChart"]["chart"]["spec"]["pieChart"]["domain"] = {
-        "sourceRange": {
-            "sources": [{
-                "sheetId": dash_id,
-                "startRowIndex": 5,
-                "endRowIndex": 5 + (len_a - 1), 
-                "startColumnIndex": 0, # A
-                "endColumnIndex": 1    # B (exclusivo? No, A es 0. esto es rango 1 columna)
-            }]
-        }
-    }
-    requests[0]["addChart"]["chart"]["spec"]["pieChart"]["series"] = {
-        "sourceRange": {
-            "sources": [{
-                "sheetId": dash_id,
-                "startRowIndex": 5,
-                "endRowIndex": 5 + (len_a - 1),
-                "startColumnIndex": 1, # B
-                "endColumnIndex": 2
-            }]
-        }
-    }
-
-    # --- CHART 2: COLUMN (Evolución) ---
-    # Posición: Debajo de Tabla B (E20 aprox)
-    row_pos_chart2 = 5 + len_b + 2 
-
+    # --- CHART 2: COLUMN (Ingresos vs Gastos) ---
     requests.append({
         "addChart": {
             "chart": {
                 "spec": {
-                    "title": "Ingresos vs Gastos Mensuales",
+                    "title": "Balance Mensual y Acumulado",
                     "basicChart": {
                         "chartType": "COLUMN",
                         "legendPosition": "BOTTOM_LEGEND",
@@ -370,30 +364,28 @@ def generate_reporting(sh):
                             {"position": "BOTTOM_AXIS", "title": "Mes"},
                             {"position": "LEFT_AXIS", "title": "Monto"}
                         ],
-                        # Domains (X-Axis): E6..
                         "domains": [{
                             "domain": {
                                 "sourceRange": {
                                     "sources": [{
-                                        "sheetId": dash_id,
+                                        "sheetId": sheet_id,
                                         "startRowIndex": 5,
-                                        "endRowIndex": 5 + (len_b - 1),
+                                        "endRowIndex": 4 + len_b,
                                         "startColumnIndex": 4, # E
-                                        "endColumnIndex": 5
+                                        "endColumnIndex": 5    # F (exclusivo) -> E
                                     }]
                                 }
                             }
                         }],
-                        # Series (Y-Axis): Ingresos (F) y Gastos (G)
                         "series": [
                             {
                                 "series": {
                                     "sourceRange": {
-                                        # Income (F)
+                                        # Ingresos (F)
                                         "sources": [{
-                                            "sheetId": dash_id,
+                                            "sheetId": sheet_id,
                                             "startRowIndex": 5,
-                                            "endRowIndex": 5 + (len_b - 1),
+                                            "endRowIndex": 4 + len_b,
                                             "startColumnIndex": 5, # F
                                             "endColumnIndex": 6
                                         }]
@@ -404,11 +396,11 @@ def generate_reporting(sh):
                             {
                                 "series": {
                                     "sourceRange": {
-                                        # Expenses (G)
+                                        # Gastos (G)
                                         "sources": [{
-                                            "sheetId": dash_id,
+                                            "sheetId": sheet_id,
                                             "startRowIndex": 5,
-                                            "endRowIndex": 5 + (len_b - 1),
+                                            "endRowIndex": 4 + len_b,
                                             "startColumnIndex": 6, # G
                                             "endColumnIndex": 7
                                         }]
@@ -421,7 +413,11 @@ def generate_reporting(sh):
                 },
                 "position": {
                     "overlayPosition": {
-                        "anchorCell": {"rowIndex": row_pos_chart2, "columnIndex": 4}, # E_X
+                        "anchorCell": {
+                            "sheetId": sheet_id, # CRITICO: ID VINCULADO
+                            "rowIndex": 20, # Row 21
+                            "columnIndex": 4 # Col E
+                        },
                         "widthPixels": 600,
                         "heightPixels": 350
                     }
@@ -430,10 +426,9 @@ def generate_reporting(sh):
         }
     })
 
-    # Enviar Batch Update
     if len_a > 1 and len_b > 1:
         sh.batch_update({"requests": requests})
-        print("📊 Gráficos creados.")
+        print("📊 Gráficos creados exitosamente.")
     else:
         print("ℹ️ Datos insuficientes para gráficos.")
 
