@@ -336,8 +336,8 @@ def generate_reporting(sh):
                     "overlayPosition": {
                         "anchorCell": {
                             "sheetId": sheet_id, # CRITICO: ID VINCULADO
-                            "rowIndex": 4, # Row 5 (Visualmente D5)
-                            "columnIndex": 3 # Col D
+                            "rowIndex": 4, # Row 5
+                            "columnIndex": 10 # Col K (Index 10) - Moved to avoid overlap
                         }, 
                         "widthPixels": 450,
                         "heightPixels": 300
@@ -415,8 +415,8 @@ def generate_reporting(sh):
                     "overlayPosition": {
                         "anchorCell": {
                             "sheetId": sheet_id, # CRITICO: ID VINCULADO
-                            "rowIndex": 20, # Row 21
-                            "columnIndex": 4 # Col E
+                            "rowIndex": 21, # Row 22 (Debajo del anterior aprox)
+                            "columnIndex": 10 # Col K (Index 10) - Moved to avoid overlap
                         },
                         "widthPixels": 600,
                         "heightPixels": 350
