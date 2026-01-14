@@ -220,7 +220,7 @@ def run_etl_process(sh):
     return True
 
 def generate_reporting(sh):
-    """Genera el Dashboard basado en Base_Datos_Historica."""
+    """Genera el Dashboard con Tablas y Gráficos Nativos."""
     ws_db = sh.worksheet("Base_Datos_Historica")
     data = ws_db.get_all_records()
     df = pd.DataFrame(data)
@@ -229,48 +229,213 @@ def generate_reporting(sh):
         print("⚠️ Base de datos vacía. Saltando Dashboard.")
         return
 
-    # Convertir Monto a numérico
+    # Convertir Monto
     df['Monto'] = pd.to_numeric(df['Monto'])
+
+    # --- Pre-Cálculo de Tablas ---
+
+    # Tabla A: Gastos por Categoría (Para Torta)
+    # Filtramos solo gastos (negativos)
+    gastos_df = df[df['Monto'] < 0].copy()
+    gastos_df['Monto'] = gastos_df['Monto'].abs() # Positivo para la torta
+    category_group = gastos_df.groupby('Categoría')['Monto'].sum().sort_values(ascending=False).reset_index()
     
-    # --- Agregaciones ---
-    # Balance Total
-    total_balance = df['Monto'].sum()
-    
-    # Evolución Mes a Mes
-    # Pivot: Index=Mes_Año, Columns=Tipo(Inferido de signo), Values=Monto
-    # Como ya tenemos signo negativo para gastos:
-    # Ingresos = sum(Monto > 0)
-    # Gastos = sum(Monto < 0)
-    
+    table_a_rows = [['Categoría', 'Total Gastado']]
+    for _, row in category_group.iterrows():
+        table_a_rows.append([row['Categoría'], float(row['Monto'])])
+
+    # Tabla B: Evolución Mensual (Para Columnas)
     monthly_stats = df.groupby('Mes_Año')['Monto'].agg(
         Ingresos=lambda x: x[x>0].sum(),
-        Gastos=lambda x: x[x<0].sum(), # Esto dará negativo, visualmente quizás queramos positivo
+        Gastos=lambda x: x[x<0].sum(), # Se mantiene negativo
         Neto='sum'
     ).reset_index()
-    
-    # Formatear para GSpread
-    report_rows = [["Mes", "Ingresos", "Gastos", "Balance Neto"]]
+    # Ordenar cronológicamente (asumiendo formato YYYY-MM)
+    monthly_stats = monthly_stats.sort_values('Mes_Año')
+
+    table_b_rows = [['Mes', 'Ingresos', 'Gastos', 'Balance']]
     for _, row in monthly_stats.iterrows():
-        report_rows.append([
-            row['Mes_Año'],
-            row['Ingresos'],
-            row['Gastos'], # Se mantiene el signo negativo para claridad contable
-            row['Neto']
+        table_b_rows.append([
+            row['Mes_Año'], 
+            float(row['Ingresos']), 
+            float(row['Gastos']), 
+            float(row['Neto'])
         ])
-        
+
     # --- OUTPUT DASHBOARD ---
     try:
         ws_dash = sh.worksheet("Dashboard")
-        ws_dash.clear()
+        ws_dash.clear() # Limpiar todo (datos y charts viejos)
     except gspread.exceptions.WorksheetNotFound:
-        ws_dash = sh.add_worksheet("Dashboard", 100, 10)
+        ws_dash = sh.add_worksheet("Dashboard", 100, 20)
     
-    # Escribir
-    ws_dash.update(values=[["BALANCE GENERAL TOTAL", float(total_balance)]], range_name='A1')
-    ws_dash.update(values=[["EVOLUCIÓN MENSUAL"]], range_name='A4')
-    ws_dash.update(values=report_rows, range_name='A5')
+    dash_id = ws_dash.id
+
+    # 1. Escribir Datos
+    # Titulo Principal
+    total_balance = df['Monto'].sum()
+    ws_dash.update(values=[[f"DASHBOARD FINANCIERO - Balance Total: ${total_balance:,.2f}"]], range_name='A1')
+    ws_dash.format("A1", {"textFormat": {"bold": True, "fontSize": 14}})
+
+    # Escribir Tabla A (A5)
+    ws_dash.update(values=[["GASTOS POR CATEGORÍA"]], range_name='A4')
+    ws_dash.format("A4", {"textFormat": {"bold": True}})
+    ws_dash.update(values=table_a_rows, range_name='A5')
     
-    print("📊 Dashboard Actualizado.")
+    # Escribir Tabla B (E5)
+    ws_dash.update(values=[["EVOLUCIÓN MENSUAL"]], range_name='E4')
+    ws_dash.format("E4", {"textFormat": {"bold": True}})
+    ws_dash.update(values=table_b_rows, range_name='E5')
+
+    # 2. Generar Gráficos (Batch Update)
+    print("🎨 Generando Gráficos Nativos...")
+    
+    # Dimensiones de Tabla A
+    len_a = len(table_a_rows)
+    # Rango Data A: A6:B(5+len_a-1) -> StartRow=5, EndRow=5+len_a-1
+    
+    # Dimensiones de Tabla B
+    len_b = len(table_b_rows)
+    # Rango Labels B (Meses): E6:E(5+len_b-1)
+    # Rango Serie 1 (Ingresos): F6:F...
+    # Rango Serie 2 (Gastos): G6:G...
+
+    requests = []
+
+    # --- CHART 1: PIE (Distribución Gastos) ---
+    requests.append({
+        "addChart": {
+            "chart": {
+                "spec": {
+                    "title": "Distribución de Gastos",
+                    "pieChart": {
+                        "legendPosition": "RIGHT_LEGEND",
+                        "threeDimensional": True
+                    }
+                },
+                "position": {
+                    "overlayPosition": {
+                        "anchorCell": {"rowIndex": 5, "columnIndex": 2}, # C6 (Aprox derecha de tabla A)
+                        "widthPixels": 400,
+                        "heightPixels": 300
+                    }
+                }
+            }
+        }
+    })
+    # Definir Data Sources para el Chart 1 (Pie)
+    # Labels: A6:A...
+    # Values: B6:B...
+    # Ajuste de indices (0-based):
+    # Header en row 5 (index 4). Data empieza en row 6 (index 5).
+    # Tabla A tiene len_a filas. Header es 1. Data es len_a-1.
+    end_row_a = 5 + len_a - 1
+    
+    requests[0]["addChart"]["chart"]["spec"]["pieChart"]["domain"] = {
+        "sourceRange": {
+            "sources": [{
+                "sheetId": dash_id,
+                "startRowIndex": 5,
+                "endRowIndex": 5 + (len_a - 1), 
+                "startColumnIndex": 0, # A
+                "endColumnIndex": 1    # B (exclusivo? No, A es 0. esto es rango 1 columna)
+            }]
+        }
+    }
+    requests[0]["addChart"]["chart"]["spec"]["pieChart"]["series"] = {
+        "sourceRange": {
+            "sources": [{
+                "sheetId": dash_id,
+                "startRowIndex": 5,
+                "endRowIndex": 5 + (len_a - 1),
+                "startColumnIndex": 1, # B
+                "endColumnIndex": 2
+            }]
+        }
+    }
+
+    # --- CHART 2: COLUMN (Evolución) ---
+    # Posición: Debajo de Tabla B (E20 aprox)
+    row_pos_chart2 = 5 + len_b + 2 
+
+    requests.append({
+        "addChart": {
+            "chart": {
+                "spec": {
+                    "title": "Ingresos vs Gastos Mensuales",
+                    "basicChart": {
+                        "chartType": "COLUMN",
+                        "legendPosition": "BOTTOM_LEGEND",
+                        "axis": [
+                            {"position": "BOTTOM_AXIS", "title": "Mes"},
+                            {"position": "LEFT_AXIS", "title": "Monto"}
+                        ],
+                        # Domains (X-Axis): E6..
+                        "domains": [{
+                            "domain": {
+                                "sourceRange": {
+                                    "sources": [{
+                                        "sheetId": dash_id,
+                                        "startRowIndex": 5,
+                                        "endRowIndex": 5 + (len_b - 1),
+                                        "startColumnIndex": 4, # E
+                                        "endColumnIndex": 5
+                                    }]
+                                }
+                            }
+                        }],
+                        # Series (Y-Axis): Ingresos (F) y Gastos (G)
+                        "series": [
+                            {
+                                "series": {
+                                    "sourceRange": {
+                                        # Income (F)
+                                        "sources": [{
+                                            "sheetId": dash_id,
+                                            "startRowIndex": 5,
+                                            "endRowIndex": 5 + (len_b - 1),
+                                            "startColumnIndex": 5, # F
+                                            "endColumnIndex": 6
+                                        }]
+                                    }
+                                },
+                                "targetAxis": "LEFT_AXIS"
+                            },
+                            {
+                                "series": {
+                                    "sourceRange": {
+                                        # Expenses (G)
+                                        "sources": [{
+                                            "sheetId": dash_id,
+                                            "startRowIndex": 5,
+                                            "endRowIndex": 5 + (len_b - 1),
+                                            "startColumnIndex": 6, # G
+                                            "endColumnIndex": 7
+                                        }]
+                                    }
+                                },
+                                "targetAxis": "LEFT_AXIS"
+                            }
+                        ]
+                    }
+                },
+                "position": {
+                    "overlayPosition": {
+                        "anchorCell": {"rowIndex": row_pos_chart2, "columnIndex": 4}, # E_X
+                        "widthPixels": 600,
+                        "heightPixels": 350
+                    }
+                }
+            }
+        }
+    })
+
+    # Enviar Batch Update
+    if len_a > 1 and len_b > 1:
+        sh.batch_update({"requests": requests})
+        print("📊 Gráficos creados.")
+    else:
+        print("ℹ️ Datos insuficientes para gráficos.")
 
 def main():
     print("🚀 Iniciando Motor ETL Financiero Inteligente...")
