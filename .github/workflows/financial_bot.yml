@@ -2,8 +2,8 @@ name: Financial Automation Bot
 
 on:
   schedule:
-    # Ejecutar de Lunes a Viernes a las 8:00 AM UTC
-    - cron: '0 8 * * 1-5'
+    # Ejecutar TODOS los días a las 00:00 Hora Argentina (03:00 UTC)
+    - cron: '0 3 * * *'
   workflow_dispatch: # Permite ejecutarlo manualmente con un botón desde GitHub
 
 jobs:
