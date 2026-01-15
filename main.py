@@ -41,6 +41,19 @@ CATEGORY_MAP = {
     'freelance': 'Ingresos',
     'changa': 'Ingresos',
     'aguinaldo': 'Ingresos',
+    'rescate': 'Ingresos', # Para inversiones que vuelven líquidos
+
+    # --- AHORRO E INVERSION (Priority 3) ---
+    'plazo fijo': 'Ahorro e Inversion',
+    'inversion': 'Ahorro e Inversion',
+    'dolar': 'Ahorro e Inversion',
+    'cedear': 'Ahorro e Inversion',
+    'ahorro': 'Ahorro e Inversion',
+    'usd': 'Ahorro e Inversion',
+    'fondo comun': 'Ahorro e Inversion',
+    'fci': 'Ahorro e Inversion',
+
+
 
     # --- VIVIENDA Y SERVICIOS ---
     'alquiler': 'Vivienda',
@@ -65,6 +78,18 @@ CATEGORY_MAP = {
     'patente': 'Servicios',
     'hosting': 'Servicios',
     'dominio': 'Servicios',
+
+    # --- VIAJES Y TURISMO ---
+    'hotel': 'Viajes y Turismo',
+    'viaje': 'Viajes y Turismo',
+    'turismo': 'Viajes y Turismo',
+    'pasaje': 'Viajes y Turismo',
+    'despegar': 'Viajes y Turismo',
+    'airbnb': 'Viajes y Turismo',
+    'escapada': 'Viajes y Turismo',
+    'peaje': 'Viajes y Turismo', # Movido desde Transporte
+    'ruta': 'Viajes y Turismo',
+
 
     # --- SUPERMERCADO Y HOGAR ---
     'super': 'Supermercado',
@@ -102,7 +127,7 @@ CATEGORY_MAP = {
     'colectivo': 'Transporte',
     'tren': 'Transporte',
     'sube': 'Transporte',
-    'peaje': 'Transporte',
+    # 'peaje' movido a Viajes
     'estacionamiento': 'Transporte',
     'lavadero': 'Transporte',
     'mantenimiento auto': 'Transporte',
@@ -202,11 +227,7 @@ CATEGORY_MAP = {
     'veterinaria': 'Mascotas',
     'alimento mascota': 'Mascotas',
     'perro': 'Mascotas',
-    'gato': 'Mascotas',
-    'plazo fijo': 'Ahorro e Inversion',
-    'inversion': 'Ahorro e Inversion',
-    'dolar': 'Ahorro e Inversion',
-    'cedear': 'Ahorro e Inversion'
+    'gato': 'Mascotas'
 }
 
 def get_credentials():
