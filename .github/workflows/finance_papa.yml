@@ -1,4 +1,4 @@
-name: Finanzas Papa Bot 👨🏻
+name: EconoTotal 👨🏻
 
 on:
   schedule:
@@ -29,5 +29,5 @@ jobs:
           # Usamos TU misma credencial (el robot es el mismo)
           GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
           # AQUÍ ESTÁ LA MAGIA: Le decimos que use la hoja de tu padre
-          SHEET_NAME: "Finanzas_Papa" 
+          SHEET_NAME: "EconoTotal" 
         run: python main.py
