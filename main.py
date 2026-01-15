@@ -357,7 +357,7 @@ def run_etl_process(sh):
     return True
 
 def generate_reporting(sh):
-    """Genera el Dashboard con Lógica de Superávit (Meta Excedida)."""
+    """Genera el Dashboard con Diseño Profesional (Bordes y Colores)."""
     try:
         ws_db = sh.worksheet("Base_Datos_Historica")
         data = ws_db.get_all_records()
@@ -399,12 +399,12 @@ def generate_reporting(sh):
     # --- PREPARACIÓN DE TABLAS ---
     category_group = df_gastos_reales.groupby('Categoría')['Monto'].sum().abs().sort_values(ascending=False).reset_index()
     
-    table_a_rows = [['Categoría (Gastos)', 'Monto']]
+    table_a_rows = [['Categoría', 'Monto']] # Header Simple
     for _, row in category_group.iterrows():
         table_a_rows.append([row['Categoría'], float(row['Monto'])])
 
     meses = sorted(df['Mes_Año'].unique())
-    table_b_rows = [['Mes', 'Ingresos', 'Gastos Reales', 'Ahorro Acum.', 'Balance']]
+    table_b_rows = [['Mes', 'Ingresos', 'Gastos', 'Ahorro', 'Balance']] # Header Corto
     for mes in meses:
         df_mes = df[df['Mes_Año'] == mes]
         ing = float(df_mes[df_mes['Monto'] > 0]['Monto'].sum())
@@ -439,16 +439,16 @@ def generate_reporting(sh):
     if saved_meta_values:
         ws_dash.update(values=saved_meta_values, range_name='Z1')
 
-    # 3. Métricas
+    # --- BLOQUES DE DATOS ---
+
+    # A. Métricas (A1:D2)
     ws_dash.update(values=[["DASHBOARD PATRIMONIAL 2026"]], range_name='A1')
-    ws_dash.format("A1", {"textFormat": {"bold": True, "fontSize": 14}})
+    
+    headers_met = ['Ingresos Totales', 'Gastos Consumo', '💰 Ahorro/Inversión', 'Balance Líquido']
+    vals_met = [total_ingresos, total_gastos_reales, total_ahorro, balance_liquido]
+    ws_dash.update(values=[headers_met, vals_met], range_name='A2')
 
-    headers = ['Ingresos Totales', 'Gastos Consumo', '💰 Ahorro/Inversión', 'Balance Líquido']
-    vals = [total_ingresos, total_gastos_reales, total_ahorro, balance_liquido]
-    ws_dash.update(values=[headers, vals], range_name='A2')
-    ws_dash.format("A2:D2", {"textFormat": {"bold": True}, "backgroundColor": {"red": 0.9, "green": 0.95, "blue": 1.0}})
-
-    # 4. Asesor
+    # B. Asesor (A5)
     if total_ingresos > 0:
         savings_rate = (total_ahorro + balance_liquido) / total_ingresos
     else:
@@ -462,80 +462,56 @@ def generate_reporting(sh):
         top_val = 0.0
 
     if savings_rate < 0.20:
-        msg = f"⚠️ ALERTA: Tasa de Ahorro Baja ({savings_rate:.1%}). Fuga principal: {top_cat} (${top_val:,.0f})."
-        color = {"red": 1.0, "green": 0.9, "blue": 0.9} 
+        msg = f"⚠️ ALERTA: Tasa de Ahorro Baja ({savings_rate:.1%}). Fuga: {top_cat}."
+        color_asesor = {"red": 1.0, "green": 0.9, "blue": 0.9} 
     else:
-        msg = f"✅ EXCELENTE: Estás ahorrando el {savings_rate:.1%} de tus ingresos (Obj: 20%). ¡Sigue invirtiendo!"
-        color = {"red": 0.9, "green": 1.0, "blue": 0.9} 
+        msg = f"✅ SALUDABLE: Ahorraste el {savings_rate:.1%} de tus ingresos."
+        color_asesor = {"red": 0.9, "green": 1.0, "blue": 0.9} 
 
     ws_dash.update(values=[[msg]], range_name='A5')
     ws_dash.merge_cells("A5:E5")
-    ws_dash.format("A5", {"textFormat": {"bold": True}, "backgroundColor": color, "horizontalAlignment": "CENTER"})
 
-    # 5. METAS (LÓGICA SUPERÁVIT)
+    # C. Metas (A7)
+    progress_pct = 0
     if saved_meta_values and len(saved_meta_values) >= 2:
         try:
             goal_name = saved_meta_values[0][0]
             goal_target = float(saved_meta_values[1][0])
             goal_date_str = saved_meta_values[2][0] if len(saved_meta_values) > 2 else None
             
-            # Dinero total disponible para la meta
             current_savings = total_ahorro + balance_liquido
-            
             progress_pct = current_savings / goal_target if goal_target > 0 else 0
             
             msg_goal = f"🎯 Objetivo: {goal_name} | Acumulado: ${current_savings:,.0f} / ${goal_target:,.0f} ({progress_pct:.1%})"
             
-            # Cálculo de Proyección
             needed = goal_target - current_savings
             msg_sub = ""
-            
             if goal_date_str:
                 try:
                     target_dt = datetime.strptime(goal_date_str, "%Y-%m-%d")
                     days_left = (target_dt - datetime.now()).days
-                    
                     if needed > 0:
-                        # CASO 1: Aún falta dinero
                         if days_left > 0:
                             monthly = needed / (days_left / 30)
-                            msg_sub = f"⏳ Faltan {days_left} días. Necesitas ahorrar ${monthly:,.0f}/mes adicionales."
+                            msg_sub = f"⏳ Faltan {days_left} días. Meta: ${monthly:,.0f}/mes."
                         else:
-                            msg_sub = "⌛ ¡Fecha límite alcanzada sin cumplir objetivo!"
+                            msg_sub = "⌛ ¡Tiempo agotado!"
                     else:
-                        # CASO 2: SUPERÁVIT (Sobró dinero)
                         surplus = abs(needed)
-                        msg_sub = f"🚀 Superávit de Capitalización: +${surplus:,.0f} (Excedente disponible)."
-                except:
-                    msg_sub = ""
+                        msg_sub = f"🚀 Superávit: +${surplus:,.0f} (Excedente)."
+                except: pass
             
-            # Render A7
             ws_dash.update(values=[[msg_goal], [msg_sub]], range_name='A7')
             ws_dash.merge_cells("A7:E7")
             ws_dash.merge_cells("A8:E8")
-            
-            # Colores Dinámicos
-            if progress_pct >= 1.0:
-                # Verde Fuerte (Meta Cumplida)
-                bg_color = {"red": 0.5, "green": 0.9, "blue": 0.5} 
-            elif progress_pct > 0.5:
-                # Verde Claro (Buen camino)
-                bg_color = {"red": 0.8, "green": 1.0, "blue": 0.8}
-            else:
-                # Naranja (Falta mucho)
-                bg_color = {"red": 1.0, "green": 0.9, "blue": 0.8}
+        except: pass
 
-            ws_dash.format("A7", {"textFormat": {"bold": True}, "backgroundColor": bg_color, "horizontalAlignment": "CENTER"})
-            ws_dash.format("A8", {"textFormat": {"italic": True, "bold": True}, "horizontalAlignment": "CENTER"})
-        except Exception as e:
-            print(f"⚠️ Error renderizando meta: {e}")
-
-    # 6. TABLAS
+    # D. Tablas de Datos (A11 y E11)
     START_ROW = 11
     ws_dash.update(values=table_a_rows, range_name=f'A{START_ROW}') 
     ws_dash.update(values=table_b_rows, range_name=f'E{START_ROW}') 
 
-    # 7. FISCAL
+    # E. Fiscal (H2)
     impuestos_pagados = float(df_negativos[df_negativos['Categoría'] == 'Impuestos y Tasas']['Monto'].sum())
     deducibles = float(df_negativos[df_negativos['Categoría'] == 'Deducibles Ganancias']['Monto'].sum())
     
@@ -546,13 +522,140 @@ def generate_reporting(sh):
         ['Gastos Deducibles', abs(deducibles)]
     ]
     ws_dash.update(values=fiscal_data, range_name='H2')
-    ws_dash.format("H2:I2", {"textFormat": {"bold": True}, "backgroundColor": {"red": 0.85, "green": 0.85, "blue": 0.85}})
 
-    # 8. GRÁFICOS
+    # --- DISEÑO VISUAL (API BATCH UPDATE) ---
+    # Colores
+    BLUE_DARK = {"red": 0.2, "green": 0.3, "blue": 0.5}   # Encabezados Métricas
+    BLUE_LIGHT = {"red": 0.3, "green": 0.5, "blue": 0.7}  # Encabezados Tablas
+    GREY_DARK = {"red": 0.4, "green": 0.4, "blue": 0.4}   # Encabezados Fiscal
+    WHITE = {"red": 1, "green": 1, "blue": 1}
+
+    # Meta Color Dinámico
+    if progress_pct >= 1.0:
+        META_BG = {"red": 0.5, "green": 0.8, "blue": 0.5} # Verde
+    else:
+        META_BG = {"red": 1.0, "green": 0.9, "blue": 0.8} # Naranja
+
+    fmt_requests = []
+
+    # 1. Estilo Título (A1)
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": 1},
+            "cell": {"userEnteredFormat": {"textFormat": {"fontSize": 16, "bold": True}}},
+            "fields": "userEnteredFormat(textFormat)"
+        }
+    })
+
+    # 2. Estilo Métricas (A2:D3)
+    # Header A2:D2 (Azul Oscuro, Texto Blanco)
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex": 0, "endColumnIndex": 4},
+            "cell": {"userEnteredFormat": {"backgroundColor": BLUE_DARK, "textFormat": {"bold": True, "foregroundColor": WHITE}, "horizontalAlignment": "CENTER"}},
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)"
+        }
+    })
+    # Bordes Métricas (A2:D3)
+    fmt_requests.append({
+        "updateBorders": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": 3, "startColumnIndex": 0, "endColumnIndex": 4},
+            "top": {"style": "SOLID"}, "bottom": {"style": "SOLID"}, "left": {"style": "SOLID"}, "right": {"style": "SOLID"}, "innerHorizontal": {"style": "SOLID"}, "innerVertical": {"style": "SOLID"}
+        }
+    })
+
+    # 3. Estilo Asesor (A5)
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 4, "endRowIndex": 5, "startColumnIndex": 0, "endColumnIndex": 5},
+            "cell": {"userEnteredFormat": {"backgroundColor": color_asesor, "textFormat": {"bold": True}, "horizontalAlignment": "CENTER"}},
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)"
+        }
+    })
+    # Borde Asesor
+    fmt_requests.append({
+        "updateBorders": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 4, "endRowIndex": 5, "startColumnIndex": 0, "endColumnIndex": 5},
+            "top": {"style": "SOLID"}, "bottom": {"style": "SOLID"}, "left": {"style": "SOLID"}, "right": {"style": "SOLID"}
+        }
+    })
+
+    # 4. Estilo Meta (A7:E8)
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 6, "endRowIndex": 8, "startColumnIndex": 0, "endColumnIndex": 5},
+            "cell": {"userEnteredFormat": {"backgroundColor": META_BG, "horizontalAlignment": "CENTER"}},
+            "fields": "userEnteredFormat(backgroundColor,horizontalAlignment)"
+        }
+    })
+    # Borde Meta
+    fmt_requests.append({
+        "updateBorders": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 6, "endRowIndex": 8, "startColumnIndex": 0, "endColumnIndex": 5},
+            "top": {"style": "SOLID_MEDIUM"}, "bottom": {"style": "SOLID_MEDIUM"}, "left": {"style": "SOLID_MEDIUM"}, "right": {"style": "SOLID_MEDIUM"}
+        }
+    })
+
+    # 5. Estilo Tablas de Datos (Desde A11)
     len_a = len(table_a_rows)
     len_b = len(table_b_rows)
+    row_idx = START_ROW - 1 # 10
+
+    # Header Tabla A (Gastos) - Azul Claro
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+1, "startColumnIndex": 0, "endColumnIndex": 2},
+            "cell": {"userEnteredFormat": {"backgroundColor": BLUE_LIGHT, "textFormat": {"bold": True, "foregroundColor": WHITE}, "horizontalAlignment": "CENTER"}},
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)"
+        }
+    })
+    # Borde Tabla A
+    fmt_requests.append({
+        "updateBorders": {
+            "range": {"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_a, "startColumnIndex": 0, "endColumnIndex": 2},
+            "top": {"style": "SOLID"}, "bottom": {"style": "SOLID"}, "left": {"style": "SOLID"}, "right": {"style": "SOLID"}, "innerHorizontal": {"style": "SOLID"}, "innerVertical": {"style": "SOLID"}
+        }
+    })
+
+    # Header Tabla B (Evolución) - Azul Claro
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+1, "startColumnIndex": 4, "endColumnIndex": 9},
+            "cell": {"userEnteredFormat": {"backgroundColor": BLUE_LIGHT, "textFormat": {"bold": True, "foregroundColor": WHITE}, "horizontalAlignment": "CENTER"}},
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)"
+        }
+    })
+    # Borde Tabla B
+    fmt_requests.append({
+        "updateBorders": {
+            "range": {"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_b, "startColumnIndex": 4, "endColumnIndex": 9},
+            "top": {"style": "SOLID"}, "bottom": {"style": "SOLID"}, "left": {"style": "SOLID"}, "right": {"style": "SOLID"}, "innerHorizontal": {"style": "SOLID"}, "innerVertical": {"style": "SOLID"}
+        }
+    })
+
+    # 6. Estilo Fiscal (H2)
+    # Header
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex": 7, "endColumnIndex": 9},
+            "cell": {"userEnteredFormat": {"backgroundColor": GREY_DARK, "textFormat": {"bold": True, "foregroundColor": WHITE}, "horizontalAlignment": "CENTER"}},
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)"
+        }
+    })
+    # Borde Fiscal
+    fmt_requests.append({
+        "updateBorders": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": 5, "startColumnIndex": 7, "endColumnIndex": 9},
+            "top": {"style": "SOLID"}, "bottom": {"style": "SOLID"}, "left": {"style": "SOLID"}, "right": {"style": "SOLID"}, "innerHorizontal": {"style": "SOLID"}, "innerVertical": {"style": "SOLID"}
+        }
+    })
+
+    # Ejecutar Formatos
+    if fmt_requests:
+        sh.batch_update({"requests": fmt_requests})
+
+    # 8. GRÁFICOS
     chart_reqs = []
-    chart_row_idx = START_ROW - 1 
     
     # Torta
     chart_reqs.append({
@@ -563,8 +666,8 @@ def generate_reporting(sh):
                     "pieChart": {
                         "legendPosition": "RIGHT_LEGEND",
                         "threeDimensional": True,
-                        "domain": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": chart_row_idx, "endRowIndex": chart_row_idx+len_a, "startColumnIndex": 0, "endColumnIndex": 1}]}},
-                        "series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": chart_row_idx, "endRowIndex": chart_row_idx+len_a, "startColumnIndex": 1, "endColumnIndex": 2}]}}
+                        "domain": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_a, "startColumnIndex": 0, "endColumnIndex": 1}]}},
+                        "series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_a, "startColumnIndex": 1, "endColumnIndex": 2}]}}
                     }
                 },
                 "position": {
@@ -587,10 +690,10 @@ def generate_reporting(sh):
                         "chartType": "COLUMN",
                         "legendPosition": "TOP_LEGEND",
                         "axis": [{"position": "BOTTOM_AXIS", "title": "Mes"}, {"position": "LEFT_AXIS", "title": "Monto"}],
-                        "domains": [{"domain": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": chart_row_idx, "endRowIndex": chart_row_idx+len_b, "startColumnIndex": 4, "endColumnIndex": 5}]}}}], 
+                        "domains": [{"domain": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_b, "startColumnIndex": 4, "endColumnIndex": 5}]}}}], 
                         "series": [
-                            {"series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": chart_row_idx, "endRowIndex": chart_row_idx+len_b, "startColumnIndex": 5, "endColumnIndex": 6}]}}, "targetAxis": "LEFT_AXIS"},
-                            {"series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": chart_row_idx, "endRowIndex": chart_row_idx+len_b, "startColumnIndex": 6, "endColumnIndex": 7}]}}, "targetAxis": "LEFT_AXIS"}
+                            {"series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_b, "startColumnIndex": 5, "endColumnIndex": 6}]}}, "targetAxis": "LEFT_AXIS"},
+                            {"series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_b, "startColumnIndex": 6, "endColumnIndex": 7}]}}, "targetAxis": "LEFT_AXIS"}
                         ]
                     }
                 },
@@ -606,7 +709,7 @@ def generate_reporting(sh):
 
     if len_a > 1 and len_b > 1:
         sh.batch_update({"requests": chart_reqs})
-        print("📊 Gráficos Generados.")
+        print("📊 Dashboard Estilizado Generado.")
     
 def main():
     print("🚀 Iniciando Sistema Financiero V3 (Final)...")
