@@ -1,6 +1,9 @@
 name: Financial Automation Bot
 
 on:
+  push:
+    branches:
+      - develop  # <--- Se ejecuta la rama Develop para realizar modificaciones sin afectar a clientes (rama main)
   schedule:
     # Ejecutar TODOS los días a las 00:00 Hora Argentina (03:00 UTC)
     - cron: '0 3 * * *'
