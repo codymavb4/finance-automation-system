@@ -12,44 +12,201 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Diccionario de Categorías (Keywords -> Categoría)
+# El script buscará estas palabras clave en la descripción (en orden).
 CATEGORY_MAP = {
+    # --- DEUDAS PRIORITARIAS (Check First) ---
+    'tarjeta': 'Tarjetas/Deudas',
+    'visa': 'Tarjetas/Deudas',
+    'master': 'Tarjetas/Deudas',
+    'amex': 'Tarjetas/Deudas',
+    'credito': 'Tarjetas/Deudas',
+    'resumen': 'Tarjetas/Deudas',
+    'cierre': 'Tarjetas/Deudas',
+    'pago tc': 'Tarjetas/Deudas',
+
+    # --- INGRESOS ---
     'sueldo': 'Ingresos',
     'nomina': 'Ingresos',
+    'haberes': 'Ingresos',
+    'honorarios': 'Ingresos',
     'deposito': 'Ingresos',
     'venta': 'Ingresos',
     'cobro': 'Ingresos',
-    'transferencia': 'Ingresos', # Cuidado, puede ser gasto transferido
-    'uber': 'Transporte',
-    'cabify': 'Transporte',
-    'nafta': 'Transporte',
-    'gasolina': 'Transporte',
-    'subte': 'Transporte',
-    'colectivo': 'Transporte',
-    'super': 'Alimentacion',
-    'mercado': 'Alimentacion',
-    'coto': 'Alimentacion',
-    'carrefour': 'Alimentacion',
-    'pan': 'Alimentacion',
-    'rappi': 'Comida',
-    'pedidosya': 'Comida',
-    'restaurant': 'Comida',
-    'cena': 'Comida',
-    'almuerzo': 'Comida',
-    'lomit': 'Comida',
+    'factura emitida': 'Ingresos',
+    'transferencia recibida': 'Ingresos',
+    'devolucion': 'Ingresos',
+    'intereses': 'Ingresos',
+    'rendimiento': 'Ingresos',
+    'bono': 'Ingresos',
+    'freelance': 'Ingresos',
+    'changa': 'Ingresos',
+    'aguinaldo': 'Ingresos',
+
+    # --- VIVIENDA Y SERVICIOS ---
+    'alquiler': 'Vivienda',
+    'expensas': 'Vivienda',
+    'limpieza': 'Vivienda',
     'luz': 'Servicios',
-    'agua': 'Servicios',
+    'edenor': 'Servicios',
+    'edesur': 'Servicios',
     'gas': 'Servicios',
+    'metrogas': 'Servicios',
+    'agua': 'Servicios',
+    'aysa': 'Servicios',
     'internet': 'Servicios',
+    'fibra': 'Servicios',
+    'wifi': 'Servicios',
     'telefono': 'Servicios',
     'celular': 'Servicios',
+    'movistar': 'Servicios',
+    'personal': 'Servicios',
+    'claro': 'Servicios',
     'seguro': 'Servicios',
-    'arreglo': 'Servicios',
+    'patente': 'Servicios',
+    'hosting': 'Servicios',
+    'dominio': 'Servicios',
+
+    # --- SUPERMERCADO Y HOGAR ---
+    'super': 'Supermercado',
+    'mercado': 'Supermercado',
+    'coto': 'Supermercado',
+    'jumbo': 'Supermercado',
+    'carrefour': 'Supermercado',
+    'dia': 'Supermercado',
+    'disco': 'Supermercado',
+    'vea': 'Supermercado',
+    'changomas': 'Supermercado',
+    'carniceria': 'Supermercado',
+    'verduleria': 'Supermercado',
+    'almacen': 'Supermercado',
+    'chino': 'Supermercado',
+    'pan': 'Supermercado',
+    'panaderia': 'Supermercado',
+    'carbon': 'Supermercado',
+    'leña': 'Supermercado',
+    'ferreteria': 'Hogar',
+    'arreglo': 'Hogar',
+
+    # --- TRANSPORTE Y AUTO ---
+    'uber': 'Transporte',
+    'cabify': 'Transporte',
+    'didi': 'Transporte',
+    'taxi': 'Transporte',
+    'nafta': 'Transporte',
+    'combustible': 'Transporte',
+    'gasolina': 'Transporte',
+    'shell': 'Transporte',
+    'ypf': 'Transporte',
+    'axion': 'Transporte',
+    'subte': 'Transporte',
+    'colectivo': 'Transporte',
+    'tren': 'Transporte',
+    'sube': 'Transporte',
+    'peaje': 'Transporte',
+    'estacionamiento': 'Transporte',
+    'lavadero': 'Transporte',
+    'mantenimiento auto': 'Transporte',
+    'aceite': 'Transporte',
+    'mecanico': 'Transporte',
+
+    # --- COMIDA Y SALIDAS ---
+    'rappi': 'Delivery',
+    'pedidosya': 'Delivery',
+    'delivery': 'Delivery',
+    'restaurant': 'Salidas',
+    'resto': 'Salidas',
+    'cena': 'Salidas',
+    'almuerzo': 'Salidas',
+    'lomito': 'Salidas',
+    'hamburguesa': 'Salidas',
+    'mcdonalds': 'Salidas',
+    'burger': 'Salidas',
+    'mostaza': 'Salidas',
+    'sushi': 'Salidas',
+    'pizza': 'Salidas',
+    'cafe': 'Salidas',
+    'starbucks': 'Salidas',
+    'nespresso': 'Supermercado', # Capsulas suelen ser compra de super
+    'capsulas': 'Supermercado',
+    'helado': 'Gastos Hormiga',
+    'grido': 'Gastos Hormiga',
+    'kiosco': 'Gastos Hormiga',
+    'golosina': 'Gastos Hormiga',
+    'chocolate': 'Gastos Hormiga',
+    'alfajor': 'Gastos Hormiga',
+    'gaseosa': 'Gastos Hormiga',
+    'chicles': 'Gastos Hormiga',
+    'bebida': 'Gastos Hormiga',
+    'propina': 'Salidas',
+    'cerveza': 'Salidas',
+    'tragos': 'Salidas',
+    'boliche': 'Salidas',
+    'entrada': 'Salidas',
+
+    # --- ENTRETENIMIENTO Y SUSCRIPCIONES ---
     'cine': 'Entretenimiento',
-    'netflix': 'Entretenimiento',
-    'suscripcion': 'Entretenimiento',
-    'spotify': 'Entretenimiento',
+    'netflix': 'Suscripciones',
+    'suscripcion': 'Suscripciones',
+    'spotify': 'Suscripciones',
+    'youtube': 'Suscripciones',
+    'disney': 'Suscripciones',
+    'hbo': 'Suscripciones',
+    'prime': 'Suscripciones',
+    'adobe': 'Suscripciones',
+    'icloud': 'Suscripciones',
+    'google': 'Suscripciones',
+    'juego': 'Entretenimiento',
+    'steam': 'Entretenimiento',
+    'playstation': 'Entretenimiento',
+
+    # --- SALUD Y CUIDADO PERSONAL ---
     'gym': 'Salud',
-    'farmacia': 'Salud'
+    'gimnasio': 'Salud',
+    'sportclub': 'Salud',
+    'megatlon': 'Salud',
+    'farmacia': 'Salud',
+    'remedios': 'Salud',
+    'medicamento': 'Salud',
+    'medico': 'Salud',
+    'consulta': 'Salud',
+    'dentista': 'Salud',
+    'corte': 'Cuidado Personal',
+    'pelo': 'Cuidado Personal',
+    'peluqueria': 'Cuidado Personal',
+    'barberia': 'Cuidado Personal',
+    'perfume': 'Cuidado Personal',
+    'cosmetica': 'Cuidado Personal',
+
+    # --- COMPRAS Y EDUCACION ---
+    'compra': 'Compras',
+    'amazon': 'Compras',
+    'mercado libre': 'Compras',
+    'ropa': 'Ropa',
+    'zapatilla': 'Ropa',
+    'indumentaria': 'Ropa',
+    'regalo': 'Regalos',
+    'presente': 'Regalos',
+    'donacion': 'Donaciones',
+    'curso': 'Educacion',
+    'udemy': 'Educacion',
+    'platzi': 'Educacion',
+    'universidad': 'Educacion',
+    'facultad': 'Educacion',
+    'libro': 'Educacion',
+    'kindle': 'Educacion',
+    'hardware': 'Tecnologia',
+    'mouse': 'Tecnologia',
+    'teclado': 'Tecnologia',
+
+    # --- OTROS ---
+    'veterinaria': 'Mascotas',
+    'alimento mascota': 'Mascotas',
+    'perro': 'Mascotas',
+    'gato': 'Mascotas',
+    'plazo fijo': 'Ahorro e Inversion',
+    'inversion': 'Ahorro e Inversion',
+    'dolar': 'Ahorro e Inversion',
+    'cedear': 'Ahorro e Inversion'
 }
 
 def get_credentials():
@@ -311,6 +468,48 @@ def generate_reporting(sh):
     total_balance = df['Monto'].sum()
     ws_dash.update(values=[[f"DASHBOARD FINANCIERO - Balance Total: ${total_balance:,.2f}"]], range_name='A1')
     ws_dash.format("A1", {"textFormat": {"bold": True, "fontSize": 14}})
+
+    # --- 1.1 ANALISIS DE SALUD FINANCIERA (BI) ---
+    # Calcular métricas para mensaje
+    total_ingresos = df[df['Monto'] > 0]['Monto'].sum()
+    
+    # Evitar division por cero
+    if total_ingresos > 0:
+        saving_ratio = total_balance / total_ingresos
+    else:
+        saving_ratio = 0 # O lógica fallback if no income
+
+    # Top Gasto
+    if not category_group.empty:
+        top_cat = category_group.iloc[0]['Categoría']
+        top_amt = float(category_group.iloc[0]['Monto'])
+    else:
+        top_cat = "N/A"
+        top_amt = 0.0
+
+    # Lógica del Mensaje
+    # SI (Balance < 20% de Ingresos) O (Balance < 0)
+    if (saving_ratio < 0.20) or (total_balance < 0):
+        # Alerta
+        msg_text = f"⚠️ ALERTA: Presupuesto Crítico. Estás gastando demasiado. El mayor fugitivo de dinero es {top_cat} con ${top_amt:,.2f}. ¡Reduce gastos aquí!"
+        msg_color = {"red": 1.0, "green": 0.0, "blue": 0.0}
+    else:
+        # OK
+        msg_text = f"✅ Salud Financiera Estable. Buen manejo. Tu mayor gasto controlado es {top_cat}."
+        msg_color = {"red": 0.0, "green": 0.5, "blue": 0.0} # Dark Green approx
+
+    # Escribir en D2
+    ws_dash.update(values=[[msg_text]], range_name='D2')
+    # Formato Prominente
+    ws_dash.format("D2", {
+        "textFormat": {
+            "bold": True, 
+            "fontSize": 11,
+            "foregroundColor": msg_color
+        },
+        "wrapStrategy": "WRAP"
+    })
+
 
     ws_dash.update(values=[["GASTOS POR CATEGORÍA"]], range_name='A4')
     ws_dash.format("A4", {"textFormat": {"bold": True}})
