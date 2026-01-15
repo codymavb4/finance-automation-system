@@ -357,17 +357,30 @@ def run_etl_process(sh):
     return True
 
 def generate_reporting(sh):
-    """Genera el Dashboard con Layout Ajustado (Meta en A7)."""
-    ws_db = sh.worksheet("Base_Datos_Historica")
-    data = ws_db.get_all_records()
+    """Genera el Dashboard con Memoria Persistente (Fix META deletion)."""
+    try:
+        ws_db = sh.worksheet("Base_Datos_Historica")
+        data = ws_db.get_all_records()
+    except gspread.exceptions.WorksheetNotFound:
+        print("⚠️ No existe Base de Datos Histórica.")
+        return
+
     df = pd.DataFrame(data)
-    
     if df.empty: return
 
     # Limpieza de montos
     if df['Monto'].dtype == 'O': 
          df['Monto'] = df['Monto'].astype(str).str.replace(',', '.', regex=False)
     df['Monto'] = pd.to_numeric(df['Monto'])
+
+    # --- 0. RESCATAR MEMORIA (META) ANTES DE BORRAR ---
+    saved_meta_values = []
+    try:
+        ws_dash_temp = sh.worksheet("Dashboard")
+        # Leemos Z1:Z3 antes de que el .clear() lo destruya
+        saved_meta_values = ws_dash_temp.get_values("Z1:Z3")
+    except:
+        pass # Si no existe hoja o valores, no pasa nada
 
     # --- LÓGICA CONTABLE ---
     total_ingresos = float(df[df['Monto'] > 0]['Monto'].sum())
@@ -410,8 +423,9 @@ def generate_reporting(sh):
         ws_dash = sh.add_worksheet("Dashboard", 100, 20)
         sheet_id = ws_dash.id
 
+    # 1. LIMPIEZA PROFUNDA
     try:
-        ws_dash.clear()
+        ws_dash.clear() # <--- AQUÍ SE BORRABA TODO, PERO YA TENEMOS 'saved_meta_values'
         requests = []
         res = sh.client.request('get', f"https://sheets.googleapis.com/v4/spreadsheets/{sh.id}", params={'fields': 'sheets(properties(sheetId),charts(chartId))'}).json()
         for s in res.get('sheets', []):
@@ -421,7 +435,11 @@ def generate_reporting(sh):
         if requests: sh.batch_update({'requests': requests})
     except: pass
 
-    # 1. Títulos y Métricas
+    # 2. RESTAURAR MEMORIA (META) EN Z1
+    if saved_meta_values:
+        ws_dash.update(values=saved_meta_values, range_name='Z1')
+
+    # 3. Títulos y Métricas
     ws_dash.update(values=[["DASHBOARD PATRIMONIAL 2026"]], range_name='A1')
     ws_dash.format("A1", {"textFormat": {"bold": True, "fontSize": 14}})
 
@@ -430,7 +448,7 @@ def generate_reporting(sh):
     ws_dash.update(values=[headers, vals], range_name='A2')
     ws_dash.format("A2:D2", {"textFormat": {"bold": True}, "backgroundColor": {"red": 0.9, "green": 0.95, "blue": 1.0}})
 
-    # 2. Asesor Financiero (A5)
+    # 4. Asesor Financiero (A5)
     if total_ingresos > 0:
         savings_rate = (total_ahorro + balance_liquido) / total_ingresos
     else:
@@ -454,13 +472,12 @@ def generate_reporting(sh):
     ws_dash.merge_cells("A5:E5")
     ws_dash.format("A5", {"textFormat": {"bold": True}, "backgroundColor": color, "horizontalAlignment": "CENTER"})
 
-    # 3. METAS (Posición A7 - Debajo del Asesor)
-    try:
-        meta_values = ws_dash.get_values("Z1:Z3")
-        if meta_values and len(meta_values) >= 2:
-            goal_name = meta_values[0][0]
-            goal_target = float(meta_values[1][0])
-            goal_date_str = meta_values[2][0] if len(meta_values) > 2 else None
+    # 5. METAS (A7 - Usando la memoria rescatada)
+    if saved_meta_values and len(saved_meta_values) >= 2:
+        try:
+            goal_name = saved_meta_values[0][0]
+            goal_target = float(saved_meta_values[1][0])
+            goal_date_str = saved_meta_values[2][0] if len(saved_meta_values) > 2 else None
             
             current_savings = total_ahorro
             progress_pct = current_savings / goal_target if goal_target > 0 else 0
@@ -482,22 +499,23 @@ def generate_reporting(sh):
             else:
                 msg_sub = ""
             
-            # Escribimos en A7 y A8
+            # Render en A7
             ws_dash.update(values=[[msg_goal], [msg_sub]], range_name='A7')
             ws_dash.merge_cells("A7:E7")
             ws_dash.merge_cells("A8:E8")
+            
             bg_color = {"red": 0.8, "green": 1.0, "blue": 0.8} if progress_pct > 0.5 else {"red": 1.0, "green": 0.95, "blue": 0.8}
             ws_dash.format("A7", {"textFormat": {"bold": True}, "backgroundColor": bg_color, "horizontalAlignment": "CENTER"})
             ws_dash.format("A8", {"textFormat": {"italic": True}, "horizontalAlignment": "CENTER"})
-    except Exception as e:
-        print(f"⚠️ Error metas: {e}")
+        except Exception as e:
+            print(f"⚠️ Error renderizando meta: {e}")
 
-    # 4. TABLAS DE DATOS (Bajamos a Fila 11 - Espacio seguro)
+    # 6. TABLAS DE DATOS (Fila 11 - Fijo)
     START_ROW = 11
     ws_dash.update(values=table_a_rows, range_name=f'A{START_ROW}') 
     ws_dash.update(values=table_b_rows, range_name=f'E{START_ROW}') 
 
-    # 5. FISCAL (Columna H)
+    # 7. FISCAL (H2 - Fijo a la derecha)
     impuestos_pagados = float(df_negativos[df_negativos['Categoría'] == 'Impuestos y Tasas']['Monto'].sum())
     deducibles = float(df_negativos[df_negativos['Categoría'] == 'Deducibles Ganancias']['Monto'].sum())
     
@@ -510,13 +528,13 @@ def generate_reporting(sh):
     ws_dash.update(values=fiscal_data, range_name='H2')
     ws_dash.format("H2:I2", {"textFormat": {"bold": True}, "backgroundColor": {"red": 0.85, "green": 0.85, "blue": 0.85}})
 
-    # 6. GRÁFICOS (Ajustados)
+    # 8. GRÁFICOS
     len_a = len(table_a_rows)
     len_b = len(table_b_rows)
     chart_reqs = []
 
-    # Torta (Lee desde START_ROW)
-    chart_row_idx = START_ROW - 1 # 0-based
+    # Torta (Lee desde A11)
+    chart_row_idx = START_ROW - 1 
     
     chart_reqs.append({
         "addChart": {
@@ -570,7 +588,7 @@ def generate_reporting(sh):
     if len_a > 1 and len_b > 1:
         sh.batch_update({"requests": chart_reqs})
         print("📊 Gráficos Generados.")
-
+    
 def main():
     print("🚀 Iniciando Sistema Financiero V3 (Final)...")
     try:
