@@ -412,16 +412,34 @@ def generate_reporting(sh):
 
     # --- Pre-Cálculo de Tablas ---
 
-    # Tabla A: Gastos por Categoría (Para Torta)
-    gastos_df = df[df['Monto'] < 0].copy()
-    gastos_df['Monto'] = gastos_df['Monto'].abs() 
-    category_group = gastos_df.groupby('Categoría')['Monto'].sum().sort_values(ascending=False).reset_index()
+    # 1. Separación de Flujos (Accounting Refactor)
+    # Ingresos
+    df_ingresos = df[df['Monto'] > 0]
+    total_ingresos = df_ingresos['Monto'].sum()
+
+    # Egresos Totales (incluye Ahorro como negativo)
+    df_egresos = df[df['Monto'] < 0].copy()
     
-    table_a_rows = [['Categoría', 'Total Gastado']]
+    # Separar Ahorro vs Gastos Reales
+    df_ahorro = df_egresos[df_egresos['Categoría'] == 'Ahorro e Inversion']
+    total_ahorro = df_ahorro['Monto'].abs().sum()
+
+    df_gastos_reales = df_egresos[df_egresos['Categoría'] != 'Ahorro e Inversion']
+    total_gastos_reales = df_gastos_reales['Monto'].abs().sum()
+
+    # Balance Neto
+    total_balance = total_ingresos - total_gastos_reales - total_ahorro
+
+    # Tabla A: Distribución Categorías (Para Torta - Sigue incluyendo Ahorro para visual)
+    gastos_for_chart = df_egresos.copy()
+    gastos_for_chart['Monto'] = gastos_for_chart['Monto'].abs() 
+    category_group = gastos_for_chart.groupby('Categoría')['Monto'].sum().sort_values(ascending=False).reset_index()
+    
+    table_a_rows = [['Categoría', 'Total']]
     for _, row in category_group.iterrows():
         table_a_rows.append([row['Categoría'], float(row['Monto'])])
 
-    # Tabla B: Evolución Mensual (Para Columnas)
+    # Tabla B: Evolución Mensual 
     monthly_stats = df.groupby('Mes_Año')['Monto'].agg(
         Ingresos=lambda x: x[x>0].sum(),
         Gastos=lambda x: x[x<0].sum(), 
@@ -429,7 +447,7 @@ def generate_reporting(sh):
     ).reset_index()
     monthly_stats = monthly_stats.sort_values('Mes_Año')
 
-    table_b_rows = [['Mes', 'Ingresos', 'Gastos', 'Balance']]
+    table_b_rows = [['Mes', 'Ingresos', 'Gastos (Incl. Ahorro)', 'Balance']]
     for _, row in monthly_stats.iterrows():
         table_b_rows.append([
             row['Mes_Año'], 
@@ -446,122 +464,115 @@ def generate_reporting(sh):
         ws_dash = sh.add_worksheet("Dashboard", 100, 20)
         sheet_exists = False
     
-    # ⚠️ CRITICO: Capturar ID numérico de la hoja
     sheet_id = ws_dash.id 
 
-    # --- 0. CLEANUP CHARTS (Evitar duplicados) ---
+    # --- 0. CLEANUP CHARTS ---
     if sheet_exists:
-        print("🧹 Buscando gráficos antiguos para eliminar...")
         try:
-            # Construir URL API V4
             url = f"https://sheets.googleapis.com/v4/spreadsheets/{sh.id}"
             params = {'fields': 'sheets(properties(sheetId),charts(chartId))'}
-            
-            # Request autenticado via gspread client
             res = sh.client.request('get', url, params=params).json()
             
             delete_requests = []
             if 'sheets' in res:
                 for sheet in res['sheets']:
-                    # Filtrar por el ID de nuestra hoja Dashboard
                     if sheet['properties']['sheetId'] == sheet_id and 'charts' in sheet:
                         for chart in sheet['charts']:
-                            chart_id = chart['chartId']
                             delete_requests.append({
-                                "deleteEmbeddedObject": {
-                                    "objectId": chart_id
-                                }
+                                "deleteEmbeddedObject": {"objectId": chart['chartId']}
                             })
             
             if delete_requests:
                 sh.batch_update({'requests': delete_requests})
-                print(f"🗑️ Se eliminaron {len(delete_requests)} gráficos antiguos.")
-            else:
-                print("✨ No se encontraron gráficos antiguos.")
-                
         except Exception as e:
             print(f"⚠️ Error limpiando gráficos: {e}")
         
-        # Limpiar celdas despues de eliminar objetos
         ws_dash.clear() 
 
-    # 1. Escribir Datos
-    total_balance = df['Monto'].sum()
-    ws_dash.update(values=[[f"DASHBOARD FINANCIERO - Balance Total: ${total_balance:,.2f}"]], range_name='A1')
-    ws_dash.format("A1", {"textFormat": {"bold": True, "fontSize": 14}})
+    # --- 1. DASHBOARD LAYOUT & METRICS ---
+    
+    # Título Principal
+    ws_dash.update(values=[[f"DASHBOARD FINANCIERO"]], range_name='A1')
+    ws_dash.format("A1", {"textFormat": {"bold": True, "fontSize": 16}})
+
+    # Tabla Métricas Clave (A2:D3)
+    metrics_header = ['Ingresos Totales', 'Gastos Reales', 'Ahorro Invertido', 'Balance Neto']
+    metrics_values = [total_ingresos, total_gastos_reales, total_ahorro, total_balance]
+    # Formato moneda para valores
+    
+    ws_dash.update(values=[metrics_header, metrics_values], range_name='A2')
+    ws_dash.format("A2:D2", {"textFormat": {"bold": True}, "backgroundColor": {"red": 0.9, "green": 0.9, "blue": 0.9}})
+    # No podemos formatear moneda facilmente via gspread raw, pero el usuario lo verá numerico.
 
     # --- 1.1 ANALISIS DE SALUD FINANCIERA (BI) ---
-    # Calcular métricas para mensaje
-    total_ingresos = df[df['Monto'] > 0]['Monto'].sum()
     
-    # Evitar division por cero
+    # Cálculo Ratio Real = (Ahorro + (Ingresos-Gastos-Ahorro)) / Ingresos
+    # Simplificado: (Ahorro + Balance) / Ingresos -> Cuánto te sobró para tu futuro
+    
     if total_ingresos > 0:
-        saving_ratio = total_balance / total_ingresos
+        # Saving Capacity = (Ahorro Invertido + Sobrante Liquido) / Ingresos
+        real_saving_capacity = (total_ahorro + total_balance) / total_ingresos
     else:
-        saving_ratio = 0 # O lógica fallback if no income
+        real_saving_capacity = 0.0
 
-    # Top Gasto
-    if not category_group.empty:
-        top_cat = category_group.iloc[0]['Categoría']
-        top_amt = float(category_group.iloc[0]['Monto'])
+    # Top Gasto (excluyendo Ahorro para el mensaje de alerta "Fugitivo")
+    # Filtramos ya gastos_reales
+    if not df_gastos_reales.empty:
+        # Group real expenses
+        top_group = df_gastos_reales.groupby('Categoría')['Monto'].sum().abs().sort_values(ascending=False)
+        top_cat = top_group.index[0]
+        top_amt = top_group.iloc[0]
     else:
         top_cat = "N/A"
         top_amt = 0.0
 
     # Lógica del Mensaje
-    # SI (Balance < 20% de Ingresos) O (Balance < 0)
-    if (saving_ratio < 0.20) or (total_balance < 0):
-        # Alerta
-        msg_text = f"⚠️ ALERTA: Presupuesto Crítico. Estás gastando demasiado. El mayor fugitivo de dinero es {top_cat} con ${top_amt:,.2f}. ¡Reduce gastos aquí!"
+    # Criterio: Si guardas < 20% -> Alerta
+    if (real_saving_capacity < 0.20):
+        msg_text = f"⚠️ ALERTA: Capacidad de Ahorro Baja ({real_saving_capacity:.1%}). Mayor gasto: {top_cat} ($ {top_amt:,.0f}). ¡Optimiza!"
         msg_color = {"red": 1.0, "green": 0.0, "blue": 0.0}
     else:
-        # OK
-        msg_text = f"✅ Salud Financiera Estable. Buen manejo. Tu mayor gasto controlado es {top_cat}."
-        msg_color = {"red": 0.0, "green": 0.5, "blue": 0.0} # Dark Green approx
+        msg_text = f"✅ Salud Financiera Sólida. Ahorraste el {real_saving_capacity:.1%} de tus ingresos. ¡Sigue así!"
+        msg_color = {"red": 0.0, "green": 0.5, "blue": 0.0}
 
-    # Escribir en D2
-    ws_dash.update(values=[[msg_text]], range_name='D2')
-    # Formato Prominente
-    ws_dash.format("D2", {
+    # Escribir Mensaje en D2 -> No, D2 está ocupado por métricas. Usamos A5?
+    # User pidió metrics "arriba a la izquierda". A2:D3 usé.
+    # Usemos E2 (al lado de metricas) o debajo.
+    # Pongamoslo debajo de las metricas para visibilidad: A5
+    ws_dash.update(values=[[msg_text]], range_name='A5')
+    ws_dash.merge_cells("A5:E5") # Merge para visibilidad
+    ws_dash.format("A5", {
         "textFormat": {
             "bold": True, 
-            "fontSize": 11,
+            "fontSize": 12,
             "foregroundColor": msg_color
         },
-        "wrapStrategy": "WRAP"
+        "horizontalAlignment": "CENTER"
     })
 
-
-    ws_dash.update(values=[["GASTOS POR CATEGORÍA"]], range_name='A4')
-    ws_dash.format("A4", {"textFormat": {"bold": True}})
-    ws_dash.update(values=table_a_rows, range_name='A5')
+    # Tablas de Datos (Bajamos un poco)
+    ws_dash.update(values=[["GASTOS POR CATEGORÍA"]], range_name='A7')
+    ws_dash.format("A7", {"textFormat": {"bold": True}})
+    ws_dash.update(values=table_a_rows, range_name='A8')
     
-    ws_dash.update(values=[["EVOLUCIÓN MENSUAL"]], range_name='E4')
-    ws_dash.format("E4", {"textFormat": {"bold": True}})
-    ws_dash.update(values=table_b_rows, range_name='E5')
+    ws_dash.update(values=[["EVOLUCIÓN MENSUAL"]], range_name='E7')
+    ws_dash.format("E7", {"textFormat": {"bold": True}})
+    ws_dash.update(values=table_b_rows, range_name='E8')
 
     # 2. Generar Gráficos
-    print("🎨 Generando Gráficos Nativos (Fixed)...")
     
     requests = []
-
-    # Datos Tabla A (Pie)
-    # Header: Row 4 (0-index), Data start: Row 5. 
-    # Escribimos en A5 (GSpread 1-based) -> Row Index 4 (Header), 5 (Data start)
-    # Wait: gspread update range_name='A5'. 
-    # Row 1=0. Row 5=4.
-    # So Header is at index 4. Data starts at index 5.
+    # Adjust Row Indexes for new positions
+    # Table A Header Row 8 (Index 7). Data start Row 9 (Index 8).
     
-    len_a = len(table_a_rows) # Header + N filas
-    # Data Range (Values): Start Row 5. End Row 5 + (len_a - 1). 
-    # Example: 1 header + 1 data. len_a=2. data is row 5. end row 6.
+    len_a = len(table_a_rows) 
     
-    # --- CHART 1: PIE (Distribución Gastos) ---
+    # --- CHART 1: PIE ---
     requests.append({
         "addChart": {
             "chart": {
                 "spec": {
-                    "title": "Distribución de Gastos",
+                    "title": "Distribución de Gastos (Incluye Ahorro)",
                     "pieChart": {
                         "legendPosition": "RIGHT_LEGEND",
                         "threeDimensional": True,
@@ -569,10 +580,10 @@ def generate_reporting(sh):
                             "sourceRange": {
                                 "sources": [{
                                     "sheetId": sheet_id,
-                                    "startRowIndex": 5,
-                                    "endRowIndex": 4 + len_a, # hasta final de tabla
-                                    "startColumnIndex": 0, # A
-                                    "endColumnIndex": 1    # B (exclusivo) -> A
+                                    "startRowIndex": 8, # Row 9
+                                    "endRowIndex": 7 + len_a,
+                                    "startColumnIndex": 0, 
+                                    "endColumnIndex": 1
                                 }]
                             }
                         },
@@ -580,10 +591,10 @@ def generate_reporting(sh):
                             "sourceRange": {
                                 "sources": [{
                                     "sheetId": sheet_id,
-                                    "startRowIndex": 5,
-                                    "endRowIndex": 4 + len_a,
-                                    "startColumnIndex": 1, # B
-                                    "endColumnIndex": 2    # C (exclusivo) -> B
+                                    "startRowIndex": 8,
+                                    "endRowIndex": 7 + len_a,
+                                    "startColumnIndex": 1, 
+                                    "endColumnIndex": 2 
                                 }]
                             }
                         }
@@ -592,11 +603,11 @@ def generate_reporting(sh):
                 "position": {
                     "overlayPosition": {
                         "anchorCell": {
-                            "sheetId": sheet_id, # CRITICO: ID VINCULADO
-                            "rowIndex": 4, # Row 5
-                            "columnIndex": 10 # Col K (Index 10) - Moved to avoid overlap
+                            "sheetId": sheet_id, 
+                            "rowIndex": 7, # Row 8 (Next to table)
+                            "columnIndex": 10 # Col K
                         }, 
-                        "widthPixels": 450,
+                        "widthPixels": 400,
                         "heightPixels": 300
                     }
                 }
@@ -604,19 +615,18 @@ def generate_reporting(sh):
         }
     })
 
-    # Datos Tabla B (Column)
-    # Header en E5 -> Index 4. Data start Index 5.
+    # Table B Header Row 8 (Index 7). Data start Row 9 (Index 8).
     len_b = len(table_b_rows)
-    
-    # --- CHART 2: COLUMN (Ingresos vs Gastos) ---
+
+    # --- CHART 2: COLUMN ---
     requests.append({
         "addChart": {
             "chart": {
                 "spec": {
-                    "title": "Balance Mensual y Acumulado",
+                    "title": "Evolución Mensual",
                     "basicChart": {
                         "chartType": "COLUMN",
-                        "legendPosition": "RIGHT_LEGEND", # Updated as requested
+                        "legendPosition": "RIGHT_LEGEND",
                         "axis": [
                             {"position": "BOTTOM_AXIS", "title": "Mes"},
                             {"position": "LEFT_AXIS", "title": "Monto"}
@@ -626,8 +636,8 @@ def generate_reporting(sh):
                                 "sourceRange": {
                                     "sources": [{
                                         "sheetId": sheet_id,
-                                        "startRowIndex": 4, # Include Header (Row 5)
-                                        "endRowIndex": 4 + len_b,
+                                        "startRowIndex": 7, 
+                                        "endRowIndex": 7 + len_b,
                                         "startColumnIndex": 4, # E
                                         "endColumnIndex": 5    # F
                                     }]
@@ -638,12 +648,12 @@ def generate_reporting(sh):
                             {
                                 "series": {
                                     "sourceRange": {
-                                        # Ingresos (F) - Include Header
+                                        # Ingresos (F)
                                         "sources": [{
                                             "sheetId": sheet_id,
-                                            "startRowIndex": 4, # Include Header (Row 5 corresponds to 'Ingresos')
-                                            "endRowIndex": 4 + len_b,
-                                            "startColumnIndex": 5, # F
+                                            "startRowIndex": 7,
+                                            "endRowIndex": 7 + len_b,
+                                            "startColumnIndex": 5, 
                                             "endColumnIndex": 6
                                         }]
                                     }
@@ -653,12 +663,12 @@ def generate_reporting(sh):
                             {
                                 "series": {
                                     "sourceRange": {
-                                        # Gastos (G) - Include Header
+                                        # Gastos (G)
                                         "sources": [{
                                             "sheetId": sheet_id,
-                                            "startRowIndex": 4, # Include Header (Row 5 corresponds to 'Gastos')
-                                            "endRowIndex": 4 + len_b,
-                                            "startColumnIndex": 6, # G
+                                            "startRowIndex": 7,
+                                            "endRowIndex": 7 + len_b,
+                                            "startColumnIndex": 6, 
                                             "endColumnIndex": 7
                                         }]
                                     }
@@ -672,8 +682,8 @@ def generate_reporting(sh):
                     "overlayPosition": {
                         "anchorCell": {
                             "sheetId": sheet_id, 
-                            "rowIndex": 21, 
-                            "columnIndex": 10 # Col K
+                            "rowIndex": 22, 
+                            "columnIndex": 10 
                         },
                         "widthPixels": 600,
                         "heightPixels": 350
