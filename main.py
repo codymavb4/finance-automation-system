@@ -301,67 +301,63 @@ def run_etl_process(sh):
     return True
 
 def generate_reporting(sh):
-    """Genera el Dashboard separando Ahorro de Gastos."""
+    """Genera el Dashboard separando Ahorro de Gastos (Fixed Types)."""
     ws_db = sh.worksheet("Base_Datos_Historica")
     data = ws_db.get_all_records()
     df = pd.DataFrame(data)
     
     if df.empty: return
 
+    # Limpieza robusta de montos
+    # Reemplazamos posibles comas por puntos si quedaron como strings
+    if df['Monto'].dtype == 'O': 
+         df['Monto'] = df['Monto'].astype(str).str.replace(',', '.', regex=False)
     df['Monto'] = pd.to_numeric(df['Monto'])
 
-    # --- LÓGICA CONTABLE CORREGIDA ---
+    # --- LÓGICA CONTABLE (Con conversión a float nativo) ---
     
     # 1. Ingresos
-    total_ingresos = df[df['Monto'] > 0]['Monto'].sum()
+    total_ingresos = float(df[df['Monto'] > 0]['Monto'].sum())
 
-    # 2. Separar Egresos: Gastos Reales vs Ahorro
-    # Primero obtenemos todo lo negativo
+    # 2. Separar Egresos
     df_negativos = df[df['Monto'] < 0].copy()
     
-    # Filtramos Ahorro (Patrimonio)
+    # Ahorro (Patrimonio) -> Lo convertimos a positivo
     df_ahorro = df_negativos[df_negativos['Categoría'] == 'Ahorro e Inversion']
-    total_ahorro = df_ahorro['Monto'].abs().sum() # Convertimos a positivo visual
+    total_ahorro = float(df_ahorro['Monto'].abs().sum())
 
-    # Filtramos Gastos Reales (Consumo)
+    # Gastos Reales (Consumo)
     df_gastos_reales = df_negativos[df_negativos['Categoría'] != 'Ahorro e Inversion']
-    total_gastos_reales = df_gastos_reales['Monto'].abs().sum()
+    total_gastos_reales = float(df_gastos_reales['Monto'].abs().sum())
 
-    # 3. Balance Líquido (En mano)
-    # Ingresos - Gastos - Ahorro = Lo que queda en la cuenta corriente
+    # 3. Balance Líquido
     balance_liquido = total_ingresos - total_gastos_reales - total_ahorro
 
     # --- PREPARACIÓN DE TABLAS ---
 
-    # Tabla A: Distribución de GASTOS (Sin Ahorro) para el Gráfico de Torta
-    # Queremos saber en qué GASTAMOS, no en qué ahorramos.
+    # Tabla A: Distribución de GASTOS
     category_group = df_gastos_reales.groupby('Categoría')['Monto'].sum().abs().sort_values(ascending=False).reset_index()
     
     table_a_rows = [['Categoría (Gastos)', 'Monto']]
     for _, row in category_group.iterrows():
         table_a_rows.append([row['Categoría'], float(row['Monto'])])
 
-    # Tabla B: Evolución Mensual (Con columnas separadas)
-    # Pivot manual para asegurar columnas
+    # Tabla B: Evolución Mensual
     meses = sorted(df['Mes_Año'].unique())
     table_b_rows = [['Mes', 'Ingresos', 'Gastos Reales', 'Ahorro Acum.', 'Balance']]
     
     for mes in meses:
         df_mes = df[df['Mes_Año'] == mes]
         
-        ing = df_mes[df_mes['Monto'] > 0]['Monto'].sum()
+        ing = float(df_mes[df_mes['Monto'] > 0]['Monto'].sum())
+        gas = float(df_mes[(df_mes['Monto'] < 0) & (df_mes['Categoría'] != 'Ahorro e Inversion')]['Monto'].sum())
+        aho = float(df_mes[df_mes['Categoría'] == 'Ahorro e Inversion']['Monto'].sum())
         
-        # Gastos del mes excluyendo ahorro
-        gas = df_mes[(df_mes['Monto'] < 0) & (df_mes['Categoría'] != 'Ahorro e Inversion')]['Monto'].sum()
         gas = abs(gas)
-        
-        # Ahorro del mes
-        aho = df_mes[df_mes['Categoría'] == 'Ahorro e Inversion']['Monto'].sum()
         aho = abs(aho)
-        
         neto = ing - gas - aho
         
-        table_b_rows.append([mes, float(ing), float(gas), float(aho), float(neto)])
+        table_b_rows.append([mes, ing, gas, aho, neto])
 
     # --- ESCRITURA DASHBOARD ---
     try:
@@ -387,42 +383,39 @@ def generate_reporting(sh):
     ws_dash.update(values=[["DASHBOARD PATRIMONIAL 2026"]], range_name='A1')
     ws_dash.format("A1", {"textFormat": {"bold": True, "fontSize": 14}})
 
-    # Cabecera Métricas (Separando Gastos de Ahorro)
     headers = ['Ingresos Totales', 'Gastos Consumo', '💰 Ahorro/Inversión', 'Balance Líquido']
     vals = [total_ingresos, total_gastos_reales, total_ahorro, balance_liquido]
     
     ws_dash.update(values=[headers, vals], range_name='A2')
     ws_dash.format("A2:D2", {"textFormat": {"bold": True}, "backgroundColor": {"red": 0.9, "green": 0.95, "blue": 1.0}})
 
-    # 2. Análisis Financiero (Business Intelligence)
-    # Tasa de Ahorro Real = (Ahorro + Sobrante) / Ingresos
+    # 2. Análisis Financiero
     if total_ingresos > 0:
         savings_rate = (total_ahorro + balance_liquido) / total_ingresos
     else:
         savings_rate = 0
 
-    # Top Gasto (Solo de consumo)
     if not category_group.empty:
         top_cat = category_group.iloc[0]['Categoría']
-        top_val = category_group.iloc[0]['Monto']
+        top_val = float(category_group.iloc[0]['Monto'])
     else:
         top_cat = "N/A"
-        top_val = 0
+        top_val = 0.0
 
     if savings_rate < 0.20:
         msg = f"⚠️ ALERTA: Tasa de Ahorro Baja ({savings_rate:.1%}). Fuga principal: {top_cat} (${top_val:,.0f})."
-        color = {"red": 1.0, "green": 0.9, "blue": 0.9} # Fondo rojo claro
+        color = {"red": 1.0, "green": 0.9, "blue": 0.9} 
     else:
         msg = f"✅ EXCELENTE: Estás ahorrando el {savings_rate:.1%} de tus ingresos (Obj: 20%). ¡Sigue invirtiendo!"
-        color = {"red": 0.9, "green": 1.0, "blue": 0.9} # Fondo verde claro
+        color = {"red": 0.9, "green": 1.0, "blue": 0.9} 
 
     ws_dash.update(values=[[msg]], range_name='A5')
     ws_dash.merge_cells("A5:E5")
     ws_dash.format("A5", {"textFormat": {"bold": True}, "backgroundColor": color, "horizontalAlignment": "CENTER"})
 
     # 3. Tablas de Datos
-    ws_dash.update(values=table_a_rows, range_name='A7') # Tabla Gastos
-    ws_dash.update(values=table_b_rows, range_name='E7') # Tabla Evolución
+    ws_dash.update(values=table_a_rows, range_name='A7') 
+    ws_dash.update(values=table_b_rows, range_name='E7') 
 
     # 4. Gráficos
     len_a = len(table_a_rows)
@@ -430,7 +423,7 @@ def generate_reporting(sh):
     
     chart_reqs = []
 
-    # GRÁFICO 1: Torta (Solo Gastos de Consumo)
+    # Torta
     chart_reqs.append({
         "addChart": {
             "chart": {
@@ -445,7 +438,7 @@ def generate_reporting(sh):
                 },
                 "position": {
                     "overlayPosition": {
-                        "anchorCell": {"sheetId": sheet_id, "rowIndex": 7, "columnIndex": 10}, # K8
+                        "anchorCell": {"sheetId": sheet_id, "rowIndex": 7, "columnIndex": 10}, 
                         "widthPixels": 450, "heightPixels": 350
                     }
                 }
@@ -453,8 +446,7 @@ def generate_reporting(sh):
         }
     })
 
-    # GRÁFICO 2: Barras (Ingresos vs Gastos Reales)
-    # Mostraremos Ingresos (Azul) y Gastos Reales (Rojo). La diferencia visual es el Ahorro.
+    # Barras
     chart_reqs.append({
         "addChart": {
             "chart": {
@@ -464,18 +456,16 @@ def generate_reporting(sh):
                         "chartType": "COLUMN",
                         "legendPosition": "TOP_LEGEND",
                         "axis": [{"position": "BOTTOM_AXIS", "title": "Mes"}, {"position": "LEFT_AXIS", "title": "Monto"}],
-                        "domains": [{"domain": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": 6, "endRowIndex": 6+len_b, "startColumnIndex": 4, "endColumnIndex": 5}]}}}], # Mes (E)
+                        "domains": [{"domain": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": 6, "endRowIndex": 6+len_b, "startColumnIndex": 4, "endColumnIndex": 5}]}}}], 
                         "series": [
-                            # Serie 1: Ingresos (F)
                             {"series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": 6, "endRowIndex": 6+len_b, "startColumnIndex": 5, "endColumnIndex": 6}]}}, "targetAxis": "LEFT_AXIS"},
-                            # Serie 2: Gastos Reales (G)
                             {"series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": 6, "endRowIndex": 6+len_b, "startColumnIndex": 6, "endColumnIndex": 7}]}}, "targetAxis": "LEFT_AXIS"}
                         ]
                     }
                 },
                 "position": {
                     "overlayPosition": {
-                        "anchorCell": {"sheetId": sheet_id, "rowIndex": 22, "columnIndex": 10}, # K23
+                        "anchorCell": {"sheetId": sheet_id, "rowIndex": 22, "columnIndex": 10}, 
                         "widthPixels": 650, "heightPixels": 400
                     }
                 }
@@ -485,7 +475,7 @@ def generate_reporting(sh):
 
     if len_a > 1 and len_b > 1:
         sh.batch_update({"requests": chart_reqs})
-        print("📊 Gráficos Generados (Ahorro excluido de gastos).")
+        print("📊 Gráficos Generados.")
 
 def main():
     print("🚀 Iniciando Sistema Financiero V3 (Patrimonial)...")
