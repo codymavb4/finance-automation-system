@@ -13,9 +13,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Diccionario de Categorías
-# IMPORTANTE: El orden importa. Las categorías más específicas (Fiscal, Deudas) 
-# deben ir ANTES que las genéricas (Ingresos, Supermercado) para evitar falsos positivos.
-# Ejemplo: "Sueldo Domestica" debe matchear "Domestica" antes que "Sueldo".
+# IMPORTANTE: El orden de definición importa. 
+# Las categorías más específicas (Fiscal, Deudas) deben ir PRIMERO.
+# La categoría 'Ingresos' debe ir DESPUÉS de las deducciones para evitar que "Sueldo Domestica" sea Ingreso.
 CATEGORY_MAP = {
     # --- 1. FISCAL Y DEDUCIBLES (Prioridad Alta - AFIP) ---
     'monotributo': 'Impuestos - Monotributo',
@@ -26,6 +26,8 @@ CATEGORY_MAP = {
     'ingresos brutos': 'Impuestos - IIBB',
     'bienes personales': 'Impuestos - Bienes Personales',
     'bbpp': 'Impuestos - Bienes Personales',
+    'tasas': 'Impuestos - Tasas Municipales',
+    'abl': 'Impuestos - Tasas Municipales',
     
     'prepaga': 'Deducible - Salud',
     'osde': 'Deducible - Salud',
@@ -50,7 +52,7 @@ CATEGORY_MAP = {
     'cierre': 'Tarjetas/Deudas',
     'pago tc': 'Tarjetas/Deudas',
 
-    # --- 3. INGRESOS (Generic terms like 'Sueldo' come after specific Deductibles) ---
+    # --- 3. INGRESOS (Generic terms check strictly AFTER specific Deductibles) ---
     'sueldo': 'Ingresos',
     'nomina': 'Ingresos',
     'haberes': 'Ingresos',
@@ -69,7 +71,7 @@ CATEGORY_MAP = {
     'aguinaldo': 'Ingresos',
     'rescate': 'Ingresos',
 
-    # --- 4. AHORRO E INVERSION ---
+    # --- 4. AHORRO E INVERSION (Patrimonio) ---
     'plazo fijo': 'Ahorro e Inversion',
     'inversion': 'Ahorro e Inversion',
     'dolar': 'Ahorro e Inversion',
@@ -233,17 +235,16 @@ def get_credentials():
     )
 
 def get_client_time():
-    """Obtiene la zona horaria del cliente o usa AR por defecto."""
-    tz_name = os.getenv("CLIENT_TIMEZONE", "America/Argentina/Buenos_Aires")
+    """Devuelve la hora local del cliente (Argentina por defecto)"""
     try:
-        return pytz.timezone(tz_name)
+        return pytz.timezone('America/Argentina/Buenos_Aires')
     except:
-        return pytz.timezone("America/Argentina/Buenos_Aires")
+        return pytz.UTC
 
 def smart_parse_row(row_values):
     """
     Analiza una fila cruda para extraer Fecha, Descripción y Monto.
-    Utiliza el CATEGORY_MAP ordenado para priorizar keywords específicas.
+    Prioriza categorías Fiscal/Deudas antes que Ingresos.
     """
     parsed = {
         'fecha': None,
@@ -283,11 +284,12 @@ def smart_parse_row(row_values):
         # 3. Descripción
         parsed['descripcion'].append(item)
 
-    # Defaults
-    if not parsed['fecha']: parsed['fecha'] = datetime.now(get_client_time())
+    # Defaults (Usa Hora Local)
+    tz = get_client_time()
+    if not parsed['fecha']: parsed['fecha'] = datetime.now(tz)
     if parsed['monto'] is None: parsed['monto'] = 0.0
     
-    # Categorización (Recorre el Dict en orden - Python 3.7+ respeta orden de inserción)
+    # Categorización Strict Order
     full_desc = " ".join(parsed['descripcion']).lower()
     for keyword, cat in CATEGORY_MAP.items():
         if keyword in full_desc:
@@ -300,10 +302,10 @@ def smart_parse_row(row_values):
         parsed['monto'] = abs(parsed['monto'])
     else:
         parsed['tipo'] = 'Gasto'
-        parsed['monto'] = -abs(parsed['monto'])
+        parsed['monto'] = -abs(parsed['monto']) # Se guarda negativo para flujo de caja
 
     return {
-        'Fecha_Registro': datetime.now(get_client_time()).strftime("%Y-%m-%d %H:%M:%S"),
+        'Fecha_Registro': datetime.now(tz).strftime("%Y-%m-%d %H:%M:%S"),
         'Fecha_Movimiento': parsed['fecha'].strftime("%Y-%m-%d"),
         'Descripción': " ".join(parsed['descripcion']).title(),
         'Categoría': parsed['categoria'],
@@ -313,8 +315,10 @@ def smart_parse_row(row_values):
 
 def run_etl_process(sh):
     """
-    ETL con Corrección de Persistencia de Metas:
-    Lee Z1, agrega nuevas metas (sin pisar las viejas), guarda y limpia.
+    ETL Estable V3.5
+    - Detecta META (Z1:Z3 Mode)
+    - Procesa Gastos
+    - Limpia Borrador
     """
     try:
         ws_borrador = sh.worksheet("Borrador_Finanzas")
@@ -328,47 +332,48 @@ def run_etl_process(sh):
         ws_historica = sh.add_worksheet("Base_Datos_Historica", 1000, 10)
         ws_historica.update(values=[['Fecha_Registro', 'Fecha_Movimiento', 'Descripción', 'Categoría', 'Monto', 'Mes_Año']], range_name='A1')
 
-    # Para Metas, necesitamos acceso al Dashboard donde se persisten (Z1)
-    try:
-        ws_dash = sh.worksheet("Dashboard")
-    except:
-        ws_dash = sh.add_worksheet("Dashboard", 100, 20)
-
     raw_data = ws_borrador.get_all_values()
     if not raw_data: return False
 
     clean_rows = []
-    new_goals = []
     meta_updated = False
-    
     print(f"🔄 Procesando {len(raw_data)} filas...")
-
+    
     for row in raw_data:
         if not any(row): continue
-        row_str = str(row[0]).strip()
         
-        # --- Lógica de Metas ---
-        if row_str.upper().startswith("META:"):
-            try:
-                content = row_str[5:].strip()
-                parts = content.split(',')
-                if len(parts) >= 2:
-                    meta_nombre = parts[0].strip()
-                    meta_monto = float(parts[1].strip())
-                    meta_fecha = parts[2].strip() if len(parts) > 2 else None
+        # --- Lógica de Metas (Single Goal Logic preserved) ---
+        meta_found_in_row = False
+        for cell in row:
+            cell_str = str(cell).strip()
+            if cell_str.upper().startswith("META:"):
+                # Formato: META: Nombre, Monto, Fecha
+                try:
+                    parts = cell_str.split(',')
+                    meta_nombre = parts[0].split(':')[1].strip()
+                    meta_monto = parts[1].strip()
+                    meta_fecha = parts[2].strip() if len(parts) > 2 else ""
                     
-                    new_goals.append({
-                        "name": meta_nombre,
-                        "target": meta_monto,
-                        "date": meta_fecha
-                    })
-            except Exception as e:
-                print(f"⚠️ Error parsing META: {e}")
+                    # Persistir en Dashboard (Z1:Z3)
+                    try:
+                        ws_dash = sh.worksheet("Dashboard")
+                    except:
+                        ws_dash = sh.add_worksheet("Dashboard", 100, 20)
+                    
+                    ws_dash.update(values=[[meta_nombre], [meta_monto], [meta_fecha]], range_name='Z1')
+                    print(f"🎯 Meta detectada y actualizada: {meta_nombre}")
+                    meta_updated = True
+                    meta_found_in_row = True
+                    break 
+                except Exception as e:
+                    print(f"⚠️ Error procesando formato META: {e}")
+        
+        if meta_found_in_row:
             continue 
 
-        if "Pegar aquí" in row_str: continue
-        
+        if "Pegar aquí" in str(row[0]): continue
         parsed = smart_parse_row(row)
+
         clean_rows.append([
             parsed['Fecha_Registro'],
             parsed['Fecha_Movimiento'],
@@ -378,57 +383,27 @@ def run_etl_process(sh):
             parsed['Mes_Año']
         ])
 
-    # --- Persistencia Inteligente de Metas (Acumulativa) ---
-    if new_goals:
-        # 1. Leer metas existentes
-        current_goals = []
-        try:
-            val = ws_dash.acell('Z1').value
-            if val:
-                current_goals = json.loads(val)
-        except:
-            pass
-        
-        if not isinstance(current_goals, list): current_goals = []
-
-        # 2. Agregar nuevas (Update or Append)
-        # Estrategia: Si el nombre coincide, actualizamos. Si no, agregamos.
-        for ng in new_goals:
-            found = False
-            for i, cg in enumerate(current_goals):
-                if cg.get('name', '').lower() == ng['name'].lower():
-                    current_goals[i] = ng # Update existing
-                    found = True
-                    break
-            if not found:
-                current_goals.append(ng)
-        
-        # 3. Guardar todo de vuelta
-        ws_dash.update(values=[[json.dumps(current_goals)]], range_name='Z1')
-        print(f"🎯 Metas actualizadas. Total activas: {len(current_goals)}")
-        meta_updated = True
-    
-    # --- Guardado de Gastos ---
+    # Si NO hay gastos Y NO se actualizó meta, salimos.
     if not clean_rows and not meta_updated:
-        print("ℹ️ Sin cambios.")
         return False
     
     if clean_rows:
         ws_historica.append_rows(clean_rows)
-        print(f"✅ Gastos cargados: {len(clean_rows)}")
-    
-    # Limpiar Borrador
+        print(f"✅ Cargados {len(clean_rows)} movimientos.")
+    else:
+        print("ℹ️ No hubo gastos nuevos, solo actualización de Metas.")
+
     ws_borrador.clear()
     ws_borrador.update(values=[["DATA PROCESADA - Pegar nuevos datos aquí..."]], range_name='A1')
-
     return True
 
 def generate_reporting(sh):
-    """Genera el Dashboard V3.5 con Layout Dinámico (Fila 22)."""
+    """Genera el Dashboard V3.5 con Módulo Fiscal Avanzado (AFIP)."""
     try:
         ws_db = sh.worksheet("Base_Datos_Historica")
         data = ws_db.get_all_records()
-    except:
+    except gspread.exceptions.WorksheetNotFound:
+        print("⚠️ No existe Base de Datos Histórica.")
         return
 
     df = pd.DataFrame(data)
@@ -438,187 +413,358 @@ def generate_reporting(sh):
          df['Monto'] = df['Monto'].astype(str).str.replace(',', '.', regex=False)
     df['Monto'] = pd.to_numeric(df['Monto'])
 
-    # --- Metas ---
+    # --- 0. RESCATAR MEMORIA (META Z1:Z3) ---
+    saved_meta_values = []
     try:
-        ws_dash = sh.worksheet("Dashboard")
-        json_meta = ws_dash.acell('Z1').value
-        goals = json.loads(json_meta) if json_meta else []
+        ws_dash_temp = sh.worksheet("Dashboard")
+        saved_meta_values = ws_dash_temp.get_values("Z1:Z3")
     except:
-        goals = []
-        try:
-            ws_dash = sh.add_worksheet("Dashboard", 100, 20)
-        except: pass
+        pass 
 
-    # --- Cálculos ---
+    # --- LÓGICA CONTABLE ---
     total_ingresos = float(df[df['Monto'] > 0]['Monto'].sum())
-    df_negativos = df[df['Monto'] < 0]
+    df_negativos = df[df['Monto'] < 0].copy()
     
+    # Ahorro
     df_ahorro = df_negativos[df_negativos['Categoría'] == 'Ahorro e Inversion']
     total_ahorro = float(df_ahorro['Monto'].abs().sum())
 
+    # Gastos Reales
     df_gastos_reales = df_negativos[df_negativos['Categoría'] != 'Ahorro e Inversion']
     total_gastos_reales = float(df_gastos_reales['Monto'].abs().sum())
 
+    # Balance Líquido
     balance_liquido = total_ingresos - total_gastos_reales - total_ahorro
 
-    # --- Tablas Data ---
-    cat_grp = df_gastos_reales.groupby('Categoría')['Monto'].sum().abs().sort_values(ascending=False).reset_index()
-    table_a = [['Categoría', 'Monto']] + cat_grp[['Categoría', 'Monto']].values.tolist()
+    # --- PREPARACIÓN DE TABLAS ---
+    category_group = df_gastos_reales.groupby('Categoría')['Monto'].sum().abs().sort_values(ascending=False).reset_index()
+    
+    table_a_rows = [['Categoría', 'Monto']] 
+    for _, row in category_group.iterrows():
+        table_a_rows.append([row['Categoría'], float(row['Monto'])])
 
     meses = sorted(df['Mes_Año'].unique())
-    table_b = [['Mes', 'Ingresos', 'Gastos', 'Ahorro', 'Balance']]
-    for m in meses:
-        d = df[df['Mes_Año'] == m]
-        i = float(d[d['Monto']>0]['Monto'].sum())
-        g = abs(float(d[(d['Monto']<0) & (d['Categoría']!='Ahorro e Inversion')]['Monto'].sum()))
-        a = abs(float(d[d['Categoría']=='Ahorro e Inversion']['Monto'].sum()))
-        table_b.append([m, i, g, a, i-g-a])
+    table_b_rows = [['Mes', 'Ingresos', 'Gastos', 'Ahorro', 'Balance']]
+    for mes in meses:
+        df_mes = df[df['Mes_Año'] == mes]
+        ing = float(df_mes[df_mes['Monto'] > 0]['Monto'].sum())
+        gas = float(df_mes[(df_mes['Monto'] < 0) & (df_mes['Categoría'] != 'Ahorro e Inversion')]['Monto'].sum())
+        aho = float(df_mes[df_mes['Categoría'] == 'Ahorro e Inversion']['Monto'].sum())
+        gas = abs(gas)
+        aho = abs(aho)
+        neto = ing - gas - aho
+        table_b_rows.append([mes, ing, gas, aho, neto])
 
-    # --- Render ---
-    sheet_id = ws_dash.id
-    ws_dash.clear()
-    
-    # 1. Recuperar Metas (Si Clear borró Z1)
-    if goals:
-        ws_dash.update(values=[[json.dumps(goals)]], range_name='Z1')
+    # --- ESCRITURA DASHBOARD ---
+    try:
+        ws_dash = sh.worksheet("Dashboard")
+        sheet_id = ws_dash.id
+    except gspread.exceptions.WorksheetNotFound:
+        ws_dash = sh.add_worksheet("Dashboard", 100, 20)
+        sheet_id = ws_dash.id
 
-    # 2. Métricas
+    # 1. LIMPIEZA
+    try:
+        ws_dash.clear()
+        requests = []
+        res = sh.client.request('get', f"https://sheets.googleapis.com/v4/spreadsheets/{sh.id}", params={'fields': 'sheets(properties(sheetId),charts(chartId))'}).json()
+        for s in res.get('sheets', []):
+            if s['properties']['sheetId'] == sheet_id and 'charts' in s:
+                for c in s['charts']:
+                    requests.append({"deleteEmbeddedObject": {"objectId": c['chartId']}})
+        if requests: sh.batch_update({'requests': requests})
+    except: pass
+
+    # 2. RESTAURAR MEMORIA
+    if saved_meta_values:
+        ws_dash.update(values=saved_meta_values, range_name='Z1')
+
+    # A. Métricas (A1:D2)
     ws_dash.update(values=[["DASHBOARD PATRIMONIAL 2026"]], range_name='A1')
-    ws_dash.update(values=[['Ingresos', 'Gastos', 'Ahorro Total', 'Balance'], 
-                           [total_ingresos, total_gastos_reales, total_ahorro, balance_liquido]], range_name='A2')
+    
+    headers_met = ['Ingresos Totales', 'Gastos Consumo', '💰 Ahorro/Inversión', 'Balance Líquido']
+    vals_met = [total_ingresos, total_gastos_reales, total_ahorro, balance_liquido]
+    ws_dash.update(values=[headers_met, vals_met], range_name='A2')
 
-    # 3. Asesor
-    sav_rate = (total_ahorro + balance_liquido)/total_ingresos if total_ingresos else 0
-    top_c = cat_grp.iloc[0]['Categoría'] if not cat_grp.empty else "-"
-    msg = f"⚠️ ALERTA: Ahorro bajo ({sav_rate:.1%}). Fuga en: {top_c}" if sav_rate < 0.2 else f"✅ SALUDABLE: Ahorro del {sav_rate:.1%}."
-    color_asesor = {"red": 1, "green": 0.9, "blue": 0.9} if sav_rate < 0.2 else {"red": 0.9, "green": 1, "blue": 0.9}
+    # B. Asesor (A5)
+    if total_ingresos > 0:
+        savings_rate = (total_ahorro + balance_liquido) / total_ingresos
+    else:
+        savings_rate = 0
+
+    if not category_group.empty:
+        top_cat = category_group.iloc[0]['Categoría']
+        top_val = float(category_group.iloc[0]['Monto'])
+    else:
+        top_cat = "N/A"
+        top_val = 0.0
+
+    if savings_rate < 0.20:
+        msg = f"⚠️ ALERTA: Tasa de Ahorro Baja ({savings_rate:.1%}). Fuga: {top_cat}."
+        color_asesor = {"red": 1.0, "green": 0.9, "blue": 0.9} 
+    else:
+        msg = f"✅ SALUDABLE: Ahorraste el {savings_rate:.1%} de tus ingresos."
+        color_asesor = {"red": 0.9, "green": 1.0, "blue": 0.9} 
+
     ws_dash.update(values=[[msg]], range_name='A5')
     ws_dash.merge_cells("A5:E5")
 
-    # 4. Metas Loop
-    ws_dash.update(values=[["🎯 METAS (Detalle)"]], range_name='A6')
-    cap_avail = total_ahorro + balance_liquido
-    cur_row = 7
-    if not goals:
-         ws_dash.update(values=[["Sin metas activas."]], range_name='A7')
-    
-    for i, g in enumerate(goals[:3]): # Max 3 widgets
-        vals = []
-        name = g.get('name', 'Meta')
-        target = float(g.get('target', 1))
-        
-        pct = cap_avail / target
-        rem = target - cap_avail
-        
-        vals.append([f"{i+1}. {name}"])
-        vals.append([f"Progreso: ${cap_avail:,.0f} / ${target:,.0f} ({pct:.1%})"])
-        
-        extra = ""
-        if g.get('date'):
-            try:
-                days = (datetime.strptime(g['date'], "%Y-%m-%d") - datetime.now()).days
-                if days > 0 and rem > 0:
-                    extra = f"Faltan {days} días. Ahorra ${rem/days*30:,.0f}/mes"
-                elif rem <= 0:
-                    extra = "¡Completada!"
-            except: pass
-        
-        vals.append([extra])
-        ws_dash.update(values=vals, range_name=f'A{cur_row}')
-        ws_dash.merge_cells(f"A{cur_row}:E{cur_row}")
-        ws_dash.merge_cells(f"A{cur_row+1}:E{cur_row+1}")
-        ws_dash.merge_cells(f"A{cur_row+2}:E{cur_row+2}")
-        cur_row += 4
-
-    # 5. Fiscal (H2)
-    fisc_data = [['FISCAL (AFIP)', 'Monto']]
-    tax = df_negativos[df_negativos['Categoría'].str.contains('Impuestos', na=False)]['Monto'].abs().sum()
-    ded = df_negativos[df_negativos['Categoría'].str.contains('Deducible', na=False)]['Monto'].abs().sum()
-    
-    fisc_data.append(['Total Impuestos', tax])
-    fisc_data.append(['Total Deducibles', ded])
-    
-    # Desglose items
-    if not df_negativos.empty:
-        sub = df_negativos[df_negativos['Categoría'].str.contains('Impuestos|Deducible', regex=True)]
-        grp = sub.groupby('Categoría')['Monto'].sum().abs()
-        for c, v in grp.items():
-            fisc_data.append([f"  > {c}", float(v)])
+    # C. Metas (A7) - Single Goal Logic
+    progress_pct = 0
+    if saved_meta_values and len(saved_meta_values) >= 2:
+        try:
+            goal_name = saved_meta_values[0][0]
+            goal_target = float(saved_meta_values[1][0])
+            goal_date_str = saved_meta_values[2][0] if len(saved_meta_values) > 2 else None
             
-    ws_dash.update(values=fisc_data, range_name='H2')
+            current_savings = total_ahorro + balance_liquido
+            progress_pct = current_savings / goal_target if goal_target > 0 else 0
+            
+            msg_goal = f"🎯 Objetivo: {goal_name} | Acumulado: ${current_savings:,.0f} / ${goal_target:,.0f} ({progress_pct:.1%})"
+            
+            needed = goal_target - current_savings
+            msg_sub = ""
+            if goal_date_str:
+                try:
+                    # Timezone aware logic for deadline
+                    tz = get_client_time()
+                    target_dt = datetime.strptime(goal_date_str, "%Y-%m-%d").replace(tzinfo=None) # naive for diff
+                    now_naive = datetime.now(tz).replace(tzinfo=None)
+                    
+                    days_left = (target_dt - now_naive).days
+                    if needed > 0:
+                        if days_left > 0:
+                            monthly = needed / (days_left / 30)
+                            msg_sub = f"⏳ Faltan {days_left} días. Meta: ${monthly:,.0f}/mes."
+                        else:
+                            msg_sub = "⌛ ¡Tiempo agotado!"
+                    else:
+                        surplus = abs(needed)
+                        msg_sub = f"🚀 Superávit: +${surplus:,.0f} (Excedente)."
+                except: pass
+            
+            ws_dash.update(values=[[msg_goal], [msg_sub]], range_name='A7')
+            ws_dash.merge_cells("A7:E7")
+            ws_dash.merge_cells("A8:E8")
+        except: pass
 
-    # 6. Tablas Layout (Row 22)
-    START_ROW = 22
-    ws_dash.update(values=[["GASTOS POR CATEGORÍA"]], range_name=f'A{START_ROW}')
-    ws_dash.update(values=table_a, range_name=f'A{START_ROW+1}')
-    
-    ws_dash.update(values=[["EVOLUCIÓN"]], range_name=f'E{START_ROW}')
-    ws_dash.update(values=table_b, range_name=f'E{START_ROW+1}')
-    
-    # 7. Batch Update Styles (Summarized for brevity/robustness)
-    reqs = []
-    # Title
-    reqs.append({"repeatCell": {"range": {"sheetId": sheet_id, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex":0, "endColumnIndex":1}, "cell": {"userEnteredFormat": {"textFormat": {"fontSize": 14, "bold": True}}}, "fields": "userEnteredFormat(textFormat)"}})
-    # Headers Metrics
-    reqs.append({"repeatCell": {"range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex":0, "endColumnIndex":4}, "cell": {"userEnteredFormat": {"backgroundColor": {"red": 0.2, "green": 0.3, "blue": 0.5}, "textFormat": {"foregroundColor": {"red":1,"green":1,"blue":1}, "bold": True}, "horizontalAlignment": "CENTER"}}, "fields": "userEnteredFormat"}})
-    # Asesor
-    reqs.append({"repeatCell": {"range": {"sheetId": sheet_id, "startRowIndex": 4, "endRowIndex": 5, "startColumnIndex":0, "endColumnIndex":5}, "cell": {"userEnteredFormat": {"backgroundColor": color_asesor, "textFormat": {"bold": True}, "horizontalAlignment": "CENTER"}}, "fields": "userEnteredFormat"}})
-    # Table Headers A & E
-    r_idx = START_ROW - 1 + 1 # Row index for table headers (A23 -> index 22) 
-    # Actually Title is A22 (Index 21), Header is A23 (Index 22).
-    # Wait, update values A{START_ROW} is Title. A{START_ROW+1} is Table (Header inside).
-    # So header is at START_ROW + 0 (if table_a includes header).
-    # Correct: table_a has headers.
-    t_idx = START_ROW # Index for table start (row 23 in 1-based is index 22)
-    
-    reqs.append({"repeatCell": {"range": {"sheetId": sheet_id, "startRowIndex": t_idx, "endRowIndex": t_idx+1, "startColumnIndex":0, "endColumnIndex":2}, "cell": {"userEnteredFormat": {"backgroundColor": {"red": 0.3, "green": 0.5, "blue": 0.7}, "textFormat": {"foregroundColor": {"red":1,"green":1,"blue":1}, "bold": True}, "horizontalAlignment": "CENTER"}}, "fields": "userEnteredFormat"}})
-    reqs.append({"repeatCell": {"range": {"sheetId": sheet_id, "startRowIndex": t_idx, "endRowIndex": t_idx+1, "startColumnIndex":4, "endColumnIndex":9}, "cell": {"userEnteredFormat": {"backgroundColor": {"red": 0.3, "green": 0.5, "blue": 0.7}, "textFormat": {"foregroundColor": {"red":1,"green":1,"blue":1}, "bold": True}, "horizontalAlignment": "CENTER"}}, "fields": "userEnteredFormat"}})
-    
-    sh.batch_update({"requests": reqs})
+    # D. Tablas de Datos (Dinámicas - Start Row 11 normally, check if fiscal pushes it)
+    START_ROW = 11
+    ws_dash.update(values=table_a_rows, range_name=f'A{START_ROW}') 
+    ws_dash.update(values=table_b_rows, range_name=f'E{START_ROW}') 
 
-    # 8. Charts
-    creqs = []
-    # Pie
-    creqs.append({
+    # E. Módulo Fiscal Avanzado (H2)
+    # Categorías clave
+    impuestos_pagados = float(df_negativos[df_negativos['Categoría'].str.contains('Impuestos', na=False)]['Monto'].abs().sum())
+    deducibles = float(df_negativos[df_negativos['Categoría'].str.contains('Deducible', na=False)]['Monto'].abs().sum())
+    
+    fiscal_data = [
+        ['RESUMEN FISCAL (AFIP)', 'Monto'],
+        ['Total Facturado', total_ingresos],
+        ['Impuestos Pagados', abs(impuestos_pagados)]
+    ]
+    
+    # Desglose de Deducibles
+    ganancias_df = df_negativos[df_negativos['Categoría'].str.contains('Deducible', na=False)]
+    if not ganancias_df.empty:
+         fiscal_data.append(['--- Potencial Deducción Ganancias ---', ''])
+         fiscal_data.append(['Total Deducible Est.', abs(deducibles)])
+         
+    ws_dash.update(values=fiscal_data, range_name='H2')
+
+    # --- DISEÑO VISUAL (API BATCH UPDATE) ---
+    BLUE_DARK = {"red": 0.2, "green": 0.3, "blue": 0.5} 
+    BLUE_LIGHT = {"red": 0.3, "green": 0.5, "blue": 0.7}
+    GREY_DARK = {"red": 0.4, "green": 0.4, "blue": 0.4}
+    WHITE = {"red": 1, "green": 1, "blue": 1}
+
+    if progress_pct >= 1.0:
+        META_BG = {"red": 0.5, "green": 0.8, "blue": 0.5} 
+    else:
+        META_BG = {"red": 1.0, "green": 0.9, "blue": 0.8} 
+
+    fmt_requests = []
+
+    # 1. Estilo Título (A1)
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": 1},
+            "cell": {"userEnteredFormat": {"textFormat": {"fontSize": 16, "bold": True}}},
+            "fields": "userEnteredFormat(textFormat)"
+        }
+    })
+
+    # 2. Estilo Métricas (A2:D3)
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex": 0, "endColumnIndex": 4},
+            "cell": {"userEnteredFormat": {"backgroundColor": BLUE_DARK, "textFormat": {"bold": True, "foregroundColor": WHITE}, "horizontalAlignment": "CENTER"}},
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)"
+        }
+    })
+    fmt_requests.append({
+        "updateBorders": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": 3, "startColumnIndex": 0, "endColumnIndex": 4},
+            "top": {"style": "SOLID"}, "bottom": {"style": "SOLID"}, "left": {"style": "SOLID"}, "right": {"style": "SOLID"}, "innerHorizontal": {"style": "SOLID"}, "innerVertical": {"style": "SOLID"}
+        }
+    })
+
+    # 3. Estilo Asesor (A5)
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 4, "endRowIndex": 5, "startColumnIndex": 0, "endColumnIndex": 5},
+            "cell": {"userEnteredFormat": {"backgroundColor": color_asesor, "textFormat": {"bold": True}, "horizontalAlignment": "CENTER"}},
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)"
+        }
+    })
+    fmt_requests.append({
+        "updateBorders": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 4, "endRowIndex": 5, "startColumnIndex": 0, "endColumnIndex": 5},
+            "top": {"style": "SOLID"}, "bottom": {"style": "SOLID"}, "left": {"style": "SOLID"}, "right": {"style": "SOLID"}
+        }
+    })
+
+    # 4. Estilo Meta (A7:E8)
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 6, "endRowIndex": 8, "startColumnIndex": 0, "endColumnIndex": 5},
+            "cell": {"userEnteredFormat": {"backgroundColor": META_BG, "horizontalAlignment": "CENTER"}},
+            "fields": "userEnteredFormat(backgroundColor,horizontalAlignment)"
+        }
+    })
+    fmt_requests.append({
+        "updateBorders": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 6, "endRowIndex": 8, "startColumnIndex": 0, "endColumnIndex": 5},
+            "top": {"style": "SOLID_MEDIUM"}, "bottom": {"style": "SOLID_MEDIUM"}, "left": {"style": "SOLID_MEDIUM"}, "right": {"style": "SOLID_MEDIUM"}
+        }
+    })
+
+    # 5. Estilo Tablas de Datos (Desde A11)
+    len_a = len(table_a_rows)
+    len_b = len(table_b_rows)
+    row_idx = START_ROW - 1 # 10
+
+    # Header Tabla A (Gastos)
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+1, "startColumnIndex": 0, "endColumnIndex": 2},
+            "cell": {"userEnteredFormat": {"backgroundColor": BLUE_LIGHT, "textFormat": {"bold": True, "foregroundColor": WHITE}, "horizontalAlignment": "CENTER"}},
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)"
+        }
+    })
+    fmt_requests.append({
+        "updateBorders": {
+            "range": {"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_a, "startColumnIndex": 0, "endColumnIndex": 2},
+            "top": {"style": "SOLID"}, "bottom": {"style": "SOLID"}, "left": {"style": "SOLID"}, "right": {"style": "SOLID"}, "innerHorizontal": {"style": "SOLID"}, "innerVertical": {"style": "SOLID"}
+        }
+    })
+
+    # Header Tabla B (Evolución)
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+1, "startColumnIndex": 4, "endColumnIndex": 9},
+            "cell": {"userEnteredFormat": {"backgroundColor": BLUE_LIGHT, "textFormat": {"bold": True, "foregroundColor": WHITE}, "horizontalAlignment": "CENTER"}},
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)"
+        }
+    })
+    fmt_requests.append({
+        "updateBorders": {
+            "range": {"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_b, "startColumnIndex": 4, "endColumnIndex": 9},
+            "top": {"style": "SOLID"}, "bottom": {"style": "SOLID"}, "left": {"style": "SOLID"}, "right": {"style": "SOLID"}, "innerHorizontal": {"style": "SOLID"}, "innerVertical": {"style": "SOLID"}
+        }
+    })
+
+    # 6. Estilo Fiscal (H2)
+    len_fiscal = len(fiscal_data)
+    fmt_requests.append({
+        "repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex": 7, "endColumnIndex": 9},
+            "cell": {"userEnteredFormat": {"backgroundColor": GREY_DARK, "textFormat": {"bold": True, "foregroundColor": WHITE}, "horizontalAlignment": "CENTER"}},
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)"
+        }
+    })
+    fmt_requests.append({
+        "updateBorders": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": 1+len_fiscal, "startColumnIndex": 7, "endColumnIndex": 9},
+            "top": {"style": "SOLID"}, "bottom": {"style": "SOLID"}, "left": {"style": "SOLID"}, "right": {"style": "SOLID"}, "innerHorizontal": {"style": "SOLID"}, "innerVertical": {"style": "SOLID"}
+        }
+    })
+
+    if fmt_requests:
+        sh.batch_update({"requests": fmt_requests})
+
+    # 8. GRÁFICOS
+    chart_reqs = []
+    
+    # Torta
+    chart_reqs.append({
         "addChart": {
             "chart": {
                 "spec": {
-                    "title": "Distribución",
+                    "title": "Distribución del Gasto (Sin Ahorros)",
                     "pieChart": {
                         "legendPosition": "RIGHT_LEGEND",
-                        "domain": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": t_idx, "endRowIndex": t_idx+len(table_a), "startColumnIndex": 0, "endColumnIndex": 1}]}},
-                        "series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": t_idx, "endRowIndex": t_idx+len(table_a), "startColumnIndex": 1, "endColumnIndex": 2}]}}
+                        "threeDimensional": True,
+                        "domain": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_a, "startColumnIndex": 0, "endColumnIndex": 1}]}},
+                        "series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_a, "startColumnIndex": 1, "endColumnIndex": 2}]}}
                     }
                 },
                 "position": {
                     "overlayPosition": {
-                        "anchorCell": {"sheetId": sheet_id, "rowIndex": START_ROW, "columnIndex": 7}, # H22
-                        "widthPixels": 400, "heightPixels": 300
+                        "anchorCell": {"sheetId": sheet_id, "rowIndex": 7, "columnIndex": 10}, 
+                        "widthPixels": 450, "heightPixels": 350
                     }
                 }
             }
         }
     })
-    try:
-        sh.batch_update({"requests": creqs})
-    except: pass
-    
-    print("📊 Reporte Finalizado.")
 
+    # Barras
+    chart_reqs.append({
+        "addChart": {
+            "chart": {
+                "spec": {
+                    "title": "Ingresos vs Gastos Reales (Evolución)",
+                    "basicChart": {
+                        "chartType": "COLUMN",
+                        "legendPosition": "TOP_LEGEND",
+                        "axis": [{"position": "BOTTOM_AXIS", "title": "Mes"}, {"position": "LEFT_AXIS", "title": "Monto"}],
+                        "domains": [{"domain": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_b, "startColumnIndex": 4, "endColumnIndex": 5}]}}}], 
+                        "series": [
+                            {"series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_b, "startColumnIndex": 5, "endColumnIndex": 6}]}}, "targetAxis": "LEFT_AXIS"},
+                            {"series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": row_idx, "endRowIndex": row_idx+len_b, "startColumnIndex": 6, "endColumnIndex": 7}]}}, "targetAxis": "LEFT_AXIS"}
+                        ]
+                    }
+                },
+                "position": {
+                    "overlayPosition": {
+                        "anchorCell": {"sheetId": sheet_id, "rowIndex": 22, "columnIndex": 10}, 
+                        "widthPixels": 650, "heightPixels": 400
+                    }
+                }
+            }
+        }
+    })
+
+    if len_a > 1 and len_b > 1:
+        sh.batch_update({"requests": chart_reqs})
+        print("📊 Dashboard Estilizado Generado.")
+    
 def main():
-    print("🚀 Iniciando Bot Financiero V3.5 (Critical Fixes)...")
+    print("🚀 Iniciando Sistema Financiero V3.5 (Timezone + Fiscal)...")
     try:
         creds = get_credentials()
         client = gspread.authorize(creds)
-        sh_name = os.getenv("SHEET_NAME", "Finance_Automation_Test")
-        sh = client.open(sh_name)
+        TARGET_SHEET = os.getenv("SHEET_NAME", "Finance_Automation_Test")
+        print(f"📂 Abriendo hoja de cálculo: {TARGET_SHEET}")
+        sh = client.open(TARGET_SHEET)
         
         run_etl_process(sh)
         generate_reporting(sh)
         
-        print(f"✅ Proceso completado en: {sh_name}")
+        print("\n✅ Reporte actualizado con éxito.")
     except Exception as e:
-        print(f"❌ Error: {e}")
+        print(f"\n❌ Error: {e}")
 
 if __name__ == "__main__":
     main()
