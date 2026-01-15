@@ -716,7 +716,10 @@ def main():
     try:
         creds = get_credentials()
         client = gspread.authorize(creds)
-        sh = client.open("Finance_Automation_Test")
+        # Busca el nombre en las variables de entorno, si no hay, usa el tuyo por defecto
+        TARGET_SHEET = os.getenv("SHEET_NAME", "Finance_Automation_Test")
+        print(f"📂 Abriendo hoja de cálculo: {TARGET_SHEET}")
+        sh = client.open(TARGET_SHEET)
         
         run_etl_process(sh)
         generate_reporting(sh)
