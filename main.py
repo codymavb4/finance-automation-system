@@ -143,6 +143,24 @@ CATEGORY_MAP = {
     'boliche': 'Salidas',
     'entrada': 'Salidas',
 
+    # --- FISCAL Y DEDUCIBLES (AFIP) ---
+    'monotributo': 'Impuestos y Tasas',
+    'autonomos': 'Impuestos y Tasas',
+    'vep': 'Impuestos y Tasas',
+    'afip': 'Impuestos y Tasas',
+    'iibb': 'Impuestos y Tasas',
+    'ingresos brutos': 'Impuestos y Tasas',
+    
+    'prepaga': 'Deducibles Ganancias',
+    'osde': 'Deducibles Ganancias',
+    'swiss': 'Deducibles Ganancias',
+    'galeno': 'Deducibles Ganancias',
+    'domestica': 'Deducibles Ganancias',
+    'empleada': 'Deducibles Ganancias',
+    'donacion': 'Deducibles Ganancias',
+    'hipoteca': 'Deducibles Ganancias',
+
+
     # --- ENTRETENIMIENTO Y SUSCRIPCIONES ---
     'cine': 'Entretenimiento',
     'netflix': 'Suscripciones',
@@ -180,7 +198,8 @@ CATEGORY_MAP = {
     'ropa': 'Ropa',
     'zapatilla': 'Ropa',
     'regalo': 'Regalos',
-    'donacion': 'Donaciones',
+    # 'donacion' movido a Deducibles
+
     'curso': 'Educacion',
     'udemy': 'Educacion',
     'universidad': 'Educacion',
@@ -281,8 +300,32 @@ def run_etl_process(sh):
     
     for row in raw_data:
         if not any(row): continue
-        if "Pegar aquí" in str(row[0]): continue
+        row_str = str(row[0])
+        
+        # --- Lógica de Metas ---
+        if row_str.upper().startswith("META:"):
+            # Formato: META: Nombre, Monto, Fecha
+            try:
+                parts = row_str.split(',')
+                meta_nombre = parts[0].split(':')[1].strip()
+                meta_monto = parts[1].strip()
+                meta_fecha = parts[2].strip()
+                
+                # Persistir en Dashboard (Z1:Z3)
+                try:
+                    ws_dash = sh.worksheet("Dashboard")
+                except:
+                    ws_dash = sh.add_worksheet("Dashboard", 100, 20)
+                
+                ws_dash.update(values=[[meta_nombre], [meta_monto], [meta_fecha]], range_name='Z1')
+                print(f"🎯 Meta actualizada: {meta_nombre}")
+            except Exception as e:
+                print(f"⚠️ Error procesando META: {e}")
+            continue # No procesar como transacción
+
+        if "Pegar aquí" in row_str: continue
         parsed = smart_parse_row(row)
+
         clean_rows.append([
             parsed['Fecha_Registro'],
             parsed['Fecha_Movimiento'],
@@ -413,11 +456,73 @@ def generate_reporting(sh):
     ws_dash.merge_cells("A5:E5")
     ws_dash.format("A5", {"textFormat": {"bold": True}, "backgroundColor": color, "horizontalAlignment": "CENTER"})
 
+    ws_dash.format("A5", {"textFormat": {"bold": True}, "backgroundColor": color, "horizontalAlignment": "CENTER"})
+
     # 3. Tablas de Datos
     ws_dash.update(values=table_a_rows, range_name='A7') 
     ws_dash.update(values=table_b_rows, range_name='E7') 
 
-    # 4. Gráficos
+    # --- 4. MODULO FISCAL (A15) ---
+    # Calcular
+    impuestos_pagados = float(df_negativos[df_negativos['Categoría'] == 'Impuestos y Tasas']['Monto'].sum()) # Negativo
+    deducibles = float(df_negativos[df_negativos['Categoría'] == 'Deducibles Ganancias']['Monto'].sum())     # Negativo
+    
+    fiscal_data = [
+        ['RESUMEN FISCAL (AFIP)', 'Monto'],
+        ['Total Facturado', total_ingresos],
+        ['Impuestos Pagados', abs(impuestos_pagados)],
+        ['Gastos Deducibles', abs(deducibles)]
+    ]
+    
+    ws_dash.update(values=fiscal_data, range_name='A15')
+    ws_dash.format("A15:B15", {"textFormat": {"bold": True}, "backgroundColor": {"red": 0.85, "green": 0.85, "blue": 0.85}})
+
+    # --- 5. SEGUIMIENTO DE METAS (Debajo de Asesor - A10) ---
+    # Leer Meta Persistida (Z1:Z3)
+    try:
+        meta_values = ws_dash.get_values("Z1:Z3") # [[Name], [Amount], [Date]]
+        if meta_values and len(meta_values) >= 2:
+            goal_name = meta_values[0][0]
+            goal_target = float(meta_values[1][0])
+            goal_date_str = meta_values[2][0] if len(meta_values) > 2 else None
+            
+            # Calculos
+            current_savings = total_ahorro
+            progress_pct = current_savings / goal_target if goal_target > 0 else 0
+            
+            msg_goal = f"🎯 Objetivo: {goal_name} | Progreso: ${current_savings:,.0f} / ${goal_target:,.0f} ({progress_pct:.1%})"
+            
+            if goal_date_str:
+                try:
+                    target_dt = datetime.strptime(goal_date_str, "%Y-%m-%d")
+                    days_left = (target_dt - datetime.now()).days
+                    needed = goal_target - current_savings
+                    if days_left > 0:
+                        monthly = needed / (days_left / 30)
+                        msg_sub = f"⏳ Faltan {days_left} días. Ahorra ${monthly:,.0f}/mes para llegar."
+                    else:
+                        msg_sub = "⌛ ¡Fecha límite alcanzada!"
+                except:
+                    msg_sub = "Fecha inválida."
+            else:
+                msg_sub = ""
+                
+            # Render
+            ws_dash.update(values=[[msg_goal], [msg_sub]], range_name='A10')
+            ws_dash.merge_cells("A10:E10")
+            ws_dash.merge_cells("A11:E11")
+            
+            # Color Barra Progreso (Visual Simulado)
+            bg_color = {"red": 0.8, "green": 1.0, "blue": 0.8} if progress_pct > 0.5 else {"red": 1.0, "green": 0.9, "blue": 0.8}
+            
+            ws_dash.format("A10", {"textFormat": {"bold": True}, "backgroundColor": bg_color, "horizontalAlignment": "CENTER"})
+            ws_dash.format("A11", {"textFormat": {"italic": True}, "horizontalAlignment": "CENTER"})
+            
+    except Exception as e:
+        print(f"⚠️ Error renderizando metas: {e}")
+
+    # 6. Gráficos (Position Adjust)
+
     len_a = len(table_a_rows)
     len_b = len(table_b_rows)
     
@@ -442,6 +547,7 @@ def generate_reporting(sh):
                         "widthPixels": 450, "heightPixels": 350
                     }
                 }
+
             }
         }
     })
