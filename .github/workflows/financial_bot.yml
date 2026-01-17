@@ -31,5 +31,5 @@ jobs:
         env:
           # Aquí inyectamos el secreto que crearemos en GitHub
           GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
-          SHEET_NAME: "Finance_Automation_LAB"
+          SHEET_NAME: "Finance_Automation_Test"
         run: python main.py
