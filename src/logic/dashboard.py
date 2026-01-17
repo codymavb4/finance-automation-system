@@ -116,7 +116,7 @@ class DashboardBuilder:
         # --- CORRECCIÓN CRÍTICA (Hotfix) ---
         # Si no hay meta, devolvemos 3 VALORES separados para evitar el IndexError
         if not mem or len(mem) < 2:
-            return [["⚠️ Meta no definida"]], [["Registrar en hoja borrador"]], 0
+            return ["⚠️ Meta no definida"], ["Registrar en hoja borrador"], 0
         
         # 1. Extracción de Datos
         name = mem[0][0]
