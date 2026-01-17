@@ -1,4 +1,5 @@
 import dateparser
+import re
 from datetime import datetime
 
 class TransactionProcessor:
@@ -76,7 +77,27 @@ class TransactionProcessor:
                     continue
                 except: pass
             
-            # C. Descripción
+            # C. Lógica Híbrida (Texto + Número en la misma celda)
+            # Ejemplo: "Uber 4500" o "Cena con amigos 20000"
+            if parsed['monto'] is None:
+                # Buscamos un número dentro del texto (que no sea fecha como 2025)
+                # Regex: Busca digitos, opcionalmente seguidos de punto/coma y mas digitos, al final o inicio
+                match = re.search(r'(?:\$)?(\d+(?:[.,]\d+)?)', item)
+                if match:
+                    try:
+                        num_str = match.group(1).replace(',', '.')
+                        val = float(num_str)
+                        # Filtro anti-fechas (si es 2024, 2025, 2026 prob es año, no monto)
+                        if val not in [2024, 2025, 2026]:
+                            parsed['monto'] = val
+                            # Quitamos el número de la descripción para que quede limpia
+                            # Reemplazamos el numero por vacio en el texto
+                            item_clean = re.sub(r'(?:\$)?\d+(?:[.,]\d+)?', '', item).strip()
+                            if item_clean: parsed['desc'].append(item_clean)
+                            continue
+                    except: pass
+
+            # D. Descripción (Si no es fecha ni monto puro)
             parsed['desc'].append(item)
 
         # Defaults
