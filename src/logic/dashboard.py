@@ -125,7 +125,7 @@ class DashboardBuilder:
 
         # 2. Cálculos Básicos
         pct = min(cap / target, 1.0) if target > 0 else 0
-        row1 = [f"🎯 META: {name} | Progreso: {pct:.1%}"]
+        row1 = [f"🎯 META: {name} | ${cap:,.0f} / ${target:,.0f} | Progreso: {pct:.1%}"]
 
         # 3. Cálculo de Tiempo (Days Left)
         days_left = None
