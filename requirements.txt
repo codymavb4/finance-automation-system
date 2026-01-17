@@ -2,3 +2,4 @@ gspread
 pandas
 python-dotenv
 dateparser
+pytz
