@@ -1,67 +1,87 @@
-# 🤖 Financial Automation Bot (Versión 3.0)
+# 📊 Financial Automation Bot (Versión 3.6) - Manual de Usuario
 
-Un sistema inteligente de finanzas personales automatizado con Python, Google Sheets y GitHub Actions. Diseñado para el contexto argentino 🇦🇷 con gestión fiscal, detección de inversiones y seguimiento de metas.
+Bienvenido a tu asistente personal de finanzas. Este sistema transforma la tarea tediosa de llevar cuentas en un proceso automático e inteligente. Tú solo escribes lo que gastas como si fuera un chat, y el bot se encarga de organizar, calcular impuestos, medir tu progreso y graficar tu evolución.
 
-## 🚀 Funcionalidades Principales
-
-### 1. Procesamiento Inteligente (ETL)
-El bot lee datos desordenados de una hoja "Borrador" y los transforma en una base de datos estructurada.
-- **Entiende lenguaje natural:** "Uber a casa", "Cena con amigos", "Pago VEP".
-- **Clasificación automática:** Detecta categorías (Comida, Transporte, Servicios, etc.).
-- **Limpieza de datos:** Convierte "1.500,00" a formato numérico, detecta fechas y signos.
-
-### 2. Dashboard Patrimonial
-No solo muestra gastos, sino tu salud financiera real.
-- **Ingresos vs Gastos Reales:** Separa el consumo del ahorro.
-- **Ahorro e Inversión:** Detecta compras de USD, CEDEARs o Plazos Fijos y los suma a tu patrimonio (no los cuenta como gasto perdido).
-- **Asesor Financiero IA:** Un mensaje automático te alerta si tu tasa de ahorro es baja (<20%) o te felicita si es sólida.
-
-### 3. Módulo Fiscal (AFIP) 🇦🇷
-Ayuda a preparar tus papeles de trabajo para impuestos.
-- **Categoría "Impuestos":** Detecta `Monotributo`, `Ingresos Brutos`, `VEP`.
-- **Categoría "Deducibles":** Detecta gastos que se pueden deducir de Ganancias (`Prepaga`, `Servicio Doméstico`, `Donaciones`).
-- **Resumen Fiscal:** Tabla dedicada en el Dashboard con totales facturados y deducibles.
-
-### 4. Sistema de Metas (Goals) 🎯
-Define un objetivo de ahorro y visualiza tu progreso.
-- **Configuración Simple:** Escribe `META: Nombre, Monto, Fecha` en el borrador.
-- **Seguimiento:** Calcula cuánto llevas ahorrado, cuánto te falta y cuánto debes ahorrar por mes para llegar a tiempo.
+Diseñado específicamente para el contexto argentino 🇦🇷 (AFIP, Dólar, Inflación).
 
 ---
 
-## 🛠️ Cómo Usar
+## 🛠️ ¿Cómo se usa? (Tu única tarea)
 
-### 1. Cargar Datos Diarios
-Ve a la pestaña `Borrador_Finanzas` y escribe tus movimientos libremente en cualquier columna.
-Ejemplos:
-- `12/03 Uber al centro 4500`
-- `Pago Monotributo 18000`
-- `Cena 45000 Palermo`
-- `Compra Dolar MEP 200000` (El bot detectará esto como Ahorro/Inversión).
+Tu interacción con el sistema se reduce a una sola pestaña en Google Sheets llamada **"Borrador_Finanzas"**.
 
-### 2. Configurar una Meta
-Para fijar un objetivo, escribe una línea con este formato (puede estar sola o mezclada con gastos):
-`META: Vacaciones Disney, 6500000, 2026-12-01`
+### 1. Carga de Gastos e Ingresos
+No necesitas llenar columnas específicas ni seleccionar categorías de una lista. Simplemente escribe en la hoja de borrador lo que hiciste, usando tu propio lenguaje.
 
-### 3. Ejecución
-El sistema corre automáticamente **todos los días a las 00:00 (Hora Argentina)**.
-También puedes ejecutarlo manualmente desde GitHub Actions -> "Run workflow".
+**Ejemplos válidos:**
+> "Cena en Palermo 45000"
+> "Uber al trabajo 8500"
+> "Pago Monotributo enero 18000"
+> "Cobro factura cliente 350000"
+> "Compra 200 USD MEP"
+
+**El bot es inteligente:**
+* Detecta automáticamente si es **Gasto** (Uber) o **Ingreso** (Cobro).
+* Reconoce **Inversiones**: Si compras Dólares, CEDEARs o haces un Plazo Fijo, **no lo cuenta como gasto perdido**, sino como movimiento patrimonial (Ahorro).
+* Limpia los números: Entiende "$1.500,00", "1500", o "15k".
+
+### 2. Configuración de Metas 🎯
+¿Estás ahorrando para algo específico (un viaje, un auto, una PC)? Díselo al bot escribiendo una línea con este formato exacto en el borrador:
+
+`META: Nombre del Objetivo, Monto Total, Fecha Límite`
+
+**Ejemplo:**
+> `META: Viaje a Europa, 4500000, 2026-12-01`
+
+El sistema creará una barra de progreso dedicada en tu Dashboard, te dirá cuánto te falta y calculará cuánto debes ahorrar por mes para llegar a tiempo.
 
 ---
 
-## 📊 Estructura del Dashboard
+## 📈 El Dashboard (Tu Reporte Visual)
 
-- **A1-D3:** Métricas Clave (Ingresos, Gastos Consumo, Ahorro Acumulado, Balance Líquido).
-- **A5:** Mensaje del Asesor Financiero (Alerta Roja / Verde).
-- **A7:** Widget de Meta (Progreso y proyección mensual).
-- **A11:** Tablas detalladas de gastos y evolución mensual.
-- **H2:** Resumen Fiscal (Impuestos y Deducibles).
-- **Gráficos:** Torta de Gastos (sin ahorros) y Barras de Evolución.
+Cada vez que el sistema se ejecuta, la pestaña **"Dashboard"** se borra y se dibuja de nuevo. Aquí te explicamos qué significa cada sección de arriba a abajo:
 
-## 🔧 Instalación Local (Desarrollo)
+### 1. 🟦 Métricas Principales (Arriba a la Izquierda)
+Es el resumen de tu salud financiera actual:
+* **Ingresos:** Todo el dinero que entró.
+* **Gastos:** Dinero que se fue en consumo (comida, salidas, servicios).
+* **Ahorro:** Dinero que se fue a inversiones o moneda dura (USD).
+* **Balance Líquido:** Lo que te sobra en pesos en el bolsillo.
 
-1. Clonar repositorio.
-2. Crear entorno virtual: `python -m venv venv`.
-3. Instalar dependencias: `pip install -r requirements.txt`.
-4. Configurar `.env` con `GCP_SERVICE_ACCOUNT_JSON`.
-5. Ejecutar: `python main.py`.
+### 2. 🚦 El Asesor Financiero (Semaforo)
+Justo debajo de las métricas, verás una franja de color:
+* **Verde:** Tu tasa de ahorro es saludable (>20%). ¡Vas bien!
+* **Rojo:** Estás gastando casi todo lo que ganas. El bot te sugerirá revisar gastos.
+
+### 3. 🎯 Widget de Meta
+Una barra unificada que muestra tu objetivo principal.
+* Si estás **en camino**, te dirá: *"Faltan X días. Ahorro necesario: $X/mes"*.
+* Si ya **llegaste**, se pondrá verde y celebrará: *"¡OBJETIVO LOGRADO! Superávit: $X"*.
+
+### 4. 🏛️ Módulo Fiscal AFIP (Arriba a la Derecha)
+Una tabla gris diseñada para ayudarte con tus impuestos argentinos:
+* **Total Facturado:** Suma de tus ingresos blancos.
+* **Impuestos Pagados:** Suma automática de Monotributo, IIBB, VEPs, Tasas municipales.
+* **Deducciones Ganancias:** Si el bot detecta gastos como "Prepaga", "Servicio Doméstico" o "Donaciones", los suma aquí para que sepas cuánto puedes descontar.
+
+### 5. 📊 Tablas Detalladas (Abajo)
+* **Ranking de Gastos:** ¿En qué se te va la plata? (Supermercado, Salidas, Tecnología...).
+* **Evolución Mensual:** Una tabla mes a mes para ver si estás mejorando o empeorando tu capacidad de ahorro durante el año.
+
+### 6. 📉 Gráficos Visuales (Derecha)
+* **Gráfico de Torta (Arriba):** Muestra visualmente tus gastos de consumo.
+* **Gráfico de Barras (Abajo):** Compara tus Ingresos vs. Gastos a lo largo de los meses.
+
+---
+
+## 🔄 Ejecución
+
+El sistema está diseñado para correr automáticamente.
+1.  Ingresa tus datos en el **Borrador**.
+2.  Ejecuta el programa.
+3.  Espera unos segundos.
+4.  Ve a la pestaña **Dashboard** y disfruta de tu reporte actualizado.
+
+---
+
+**Nota:** *Este sistema prioriza la privacidad. Tus datos viven en tu hoja de cálculo personal y el código se ejecuta en tu entorno seguro.*
