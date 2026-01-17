@@ -113,33 +113,32 @@ class DashboardBuilder:
         }
 
     def _build_meta_widget(self, mem, cap):
-        # Lógica exacta v3.5
+        # --- CORRECCIÓN CRÍTICA (Hotfix) ---
+        # Si no hay meta, devolvemos 3 VALORES separados para evitar el IndexError
         if not mem or len(mem) < 2:
-            return [["Sin Meta"], ["Configura una meta en el Borrador"]], 0
-        #1. Extracción de Datos
+            return [["⚠️ Meta no definida"]], [["Registrar en hoja borrador"]], 0
+        
+        # 1. Extracción de Datos
         name = mem[0][0]
         target = float(mem[1][0])
-        # La fecha suele estar en el indice 2 (Z3 en la hoja)
         goal_date_str = mem[2][0] if len(mem) > 2 else None
 
-        #2. Cálculos Básicos
+        # 2. Cálculos Básicos
         pct = min(cap / target, 1.0) if target > 0 else 0
         row1 = [f"🎯 META: {name} | Progreso: {pct:.1%}"]
 
-        #3. Cálculo de Tiempo (Days Left)
+        # 3. Cálculo de Tiempo (Days Left)
         days_left = None
         if goal_date_str:
             try:
-                # Usamos la Timezone de la configuración
                 tz = self.config.TIMEZONE
-                today = datetime.now(self.config.TIMEZONE)
                 target_dt = datetime.strptime(goal_date_str, "%Y-%m-%d").replace(tzinfo=None)
                 now_naive = datetime.now(tz).replace(tzinfo=None)
                 days_left = (target_dt - now_naive).days
             except: 
                 days_left = None
 
-        #4 Construcción del Mensaje Secundario (row2)
+        # 4. Construcción del Mensaje Secundario (row2)
         row2 = [""]
         needed = target - cap
         
@@ -156,7 +155,6 @@ class DashboardBuilder:
         else:
             if days_left is not None:
                 if days_left > 0:
-                    # Cálculo de cuota mensual para llegar
                     monthly = needed / (days_left / 30)
                     row2 = [f"⏳ Faltan {days_left} días. Ahorro necesario: ${monthly:,.0f}/mes."]
                 else:
