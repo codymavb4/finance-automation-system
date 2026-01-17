@@ -4,32 +4,55 @@ from src.logic.processor import TransactionProcessor
 from src.logic.dashboard import DashboardBuilder
 
 class FinanceApp:
-    def run(self):
-        print("🚀 Iniciando Sistema V3.6 (POO Refactor - Funcionalidad v3.5)...")
+    def run(self) -> None:
+        print("🚀 Iniciando Sistema V3.6 (Arquitectura Sólida)...")
         
+        # 1. Inicialización de Componentes
         conf = Config()
         sheets = GoogleSheetClient(conf)
         processor = TransactionProcessor(conf)
         dashboard = DashboardBuilder(sheets, conf)
 
-        # 1. ETL
+        # 2. ETL (Extract, Transform, Load)
         ws_borr, raw_rows = sheets.read_borrador()
         
+        meta_para_guardar = None
+        new_transactions_count = 0
+
         if raw_rows:
-            clean, metas = processor.process_batch(raw_rows)
+            clean_rows, metas = processor.process_batch(raw_rows)
             
-            if clean:
-                sheets.write_historico(clean)
-                print(f"✅ Gastos: {len(clean)}")
-            
+            # Gestión de Meta (Last Win)
             if metas:
-                sheets.write_meta(metas[-1])
-                print(f"🎯 Meta actualizada.")
-                
-            if clean or metas:
+                # metas es una lista de listas: [['Name', 'Monto', 'Date'], ...]
+                # Tomamos la última encontrada como válida
+                # Como es una lista simple, la pasamos tal cual
+                meta_para_guardar = metas[-1] # ['Name', '5000', '2026-12-25']
+                print(f"🎯 Meta detectada: {meta_para_guardar}")
+
+            # Persistencia de Datos
+            if clean_rows:
+                sheets.write_historico(clean_rows)
+                new_transactions_count = len(clean_rows)
+                print(f"✅ Gastos guardados: {new_transactions_count}")
+            
+            # Limpieza del Borrador
+            if clean_rows or metas:
                 sheets.clean_borrador(ws_borr)
         
-        # 2. Reporting
-        print("📊 Actualizando Dashboard...")
-        dashboard.update_visuals()
-        print("✅ Fin.")
+        # 3. Reporting (Regeneración Visual)
+        if new_transactions_count > 0 or meta_para_guardar:
+            print("📊 Actualizando Dashboard...")
+        else:
+             print("ℹ️ No hubo cambios, pero regenerando vistas por seguridad...")
+
+        # Pasamos la nueva meta detectada (si existe) para actualización inmediata
+        dashboard.update_visuals(new_meta=meta_para_guardar)
+
+        # 4. Persistencia de Meta (Respaldo)
+        # Se guarda en Z1 *después* de que el dashboard ha sido recreado
+        if meta_para_guardar:
+            print(f"💾 Respaldando configuración de meta...")
+            sheets.write_meta(meta_para_guardar)
+
+        print("✅ Ejecución Finalizada Correctamente.")

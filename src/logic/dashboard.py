@@ -1,55 +1,102 @@
 import pandas as pd
+import gspread
 from datetime import datetime
+from typing import List, Dict, Any, Optional, Tuple, Union
+from src.config import Config
 
 class DashboardBuilder:
-    def __init__(self, sheet_client, config):
+    def __init__(self, sheet_client: Any, config: Config):
         self.client = sheet_client
         self.config = config
-        # Intentamos obtener el ID del Dashboard para armar los estilos
+        self.layout = config.LAYOUT
+        
+        # Intentamos obtener acceso directo al objeto Spreadsheet de gspread
         try:
-            self.sheet_id = self.client.get_worksheet("Dashboard").id
-        except:
-            self.sheet_id = 0 
+            self.ss = self.client.spreadsheet
+        except AttributeError:
+             print("⚠️ Advertencia: No se pudo obtener acceso directo al Spreadsheet.")
+             self.ss = None
 
-    def update_visuals(self):
-        # 1. Obtener Datos Históricos
+    def update_visuals(self, new_meta: Optional[List[str]] = None) -> None:
+        """
+        Orquesta la regeneración completa del Dashboard.
+        """
+        # 1. Obtener Datos
         raw_data = self.client.get_historical_data()
         if not raw_data: return
 
         df = pd.DataFrame(raw_data)
         if df.empty: return
 
-        # Limpieza de montos (coma por punto)
+        # Limpieza de montos
         if df['Monto'].dtype == 'O': 
              df['Monto'] = df['Monto'].astype(str).str.replace(',', '.', regex=False)
         df['Monto'] = pd.to_numeric(df['Monto'])
 
-        # 2. Cálculos Financieros
+        # 2. Cálculos
         metrics = self._calculate_metrics(df)
         
-        # 3. Preparar Datos para visualización
-        meta_memory = self.client.get_meta_memory() # Z1:Z3
+        # 3. Preparar Meta (Prioridad: Nueva > Memoria)
+        if new_meta:
+            meta_memory = [[str(x)] for x in new_meta]
+            print(f"⚡ Usando NUEVA meta detectada: {new_meta}")
+        else:
+            meta_memory = self.client.get_meta_memory() # Z1:Z3
+        
         visual_data = self._prepare_visual_data(metrics, df, meta_memory)
 
-        # 4. Generar instrucciones de estilo (Colores/Bordes)
-        styles = self._generate_style_requests(visual_data)
-        charts = self._generate_chart_requests(visual_data) # (Simplificado)
+        # 4. NUCLEAR OPTION: Recrear Hoja
+        if not self._recreate_dashboard_sheet():
+            return
 
-        # 5. Enviar todo al cliente de Google Sheets
-        self.client.update_dashboard_visuals(visual_data, styles, charts)
+        # 5. Renderizar Valores (Data Entry)
+        self._render_values(self.ws, visual_data)
 
-    def _calculate_metrics(self, df):
+        # 5.1. Restaurar Memoria Meta (Z1)
+        if visual_data.get('meta_memory'):
+            try:
+                self.ws.update(values=visual_data['meta_memory'], range_name='Z1')
+            except Exception as e:
+                print(f"⚠️ Error restaurando Meta: {e}")
+
+        # 6. Estilos y Gráficos (Batch Update)
+        requests = []
+        requests.extend(self._generate_style_requests(visual_data))
+        requests.extend(self._generate_chart_requests(visual_data))
+        
+        if requests:
+            self.ss.batch_update({'requests': requests})
+
+        print("✅ Dashboard regenerado exitosamente.")
+
+    def _recreate_dashboard_sheet(self) -> bool:
+        """Elimina y crea la hoja Dashboard limpia."""
+        if not self.ss: return False
+        try:
+            try:
+                old_ws = self.ss.worksheet("Dashboard")
+                self.ss.del_worksheet(old_ws)
+            except gspread.WorksheetNotFound:
+                pass
+            
+            self.ws = self.ss.add_worksheet(title="Dashboard", rows=100, cols=30)
+            self.sheet_id = self.ws.id
+            return True
+        except Exception as e:
+            print(f"❌ Error Crítico recreando hoja: {e}")
+            return False
+
+    def _calculate_metrics(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """Calcula KPIs financieros."""
         ingresos = df[df['Monto'] > 0]['Monto'].sum()
         df_neg = df[df['Monto'] < 0]
         
         ahorro = df_neg[df_neg['Categoría'] == 'Ahorro e Inversion']['Monto'].abs().sum()
         gastos = df_neg[df_neg['Categoría'] != 'Ahorro e Inversion']['Monto'].abs().sum()
         
-        # Lógica Fiscal (AFIP)
         impuestos = df_neg[df_neg['Categoría'].str.contains('Impuestos', na=False)]['Monto'].abs().sum()
         deducibles = df_neg[df_neg['Categoría'].str.contains('Deducible', na=False)]['Monto'].abs().sum()
 
-        # Top Categorías para Tabla A
         cat_group = df_neg[df_neg['Categoría'] != 'Ahorro e Inversion'].groupby('Categoría')['Monto'].sum().abs().sort_values(ascending=False).reset_index()
 
         return {
@@ -62,13 +109,14 @@ class DashboardBuilder:
             'top_categories': cat_group
         }
 
-    def _prepare_visual_data(self, m, df, meta_memory):
+    def _prepare_visual_data(self, m: Dict[str, Any], df: pd.DataFrame, meta_memory: List[List[str]]) -> Dict[str, Any]:
+        """Estructura los datos para las celdas."""
         meta_widget = self._build_meta_widget(meta_memory, m['ahorro'] + m['balance'])
         
-        # Tabla A
+        # Tabla A (Top Gastos)
         table_a = [['Categoría', 'Monto']] + m['top_categories'].values.tolist()
         
-        # Tabla B
+        # Tabla B (Evolución)
         year = datetime.now(self.config.TIMEZONE).year
         table_b = [['Mes', 'Ingresos', 'Gastos', 'Ahorro', 'Balance']]
         for i in range(1, 13):
@@ -83,15 +131,18 @@ class DashboardBuilder:
             else:
                 table_b.append([mes, 0, 0, 0, 0])
 
+        # Asesor
         rate = (m['ahorro'] + m['balance']) / m['ingresos'] if m['ingresos'] > 0 else 0
         if rate < 0.2:
             adv_msg = f"⚠️ ALERTA: Ahorro bajo ({rate:.1%}). Revisa gastos."
-            adv_color = {"red": 1.0, "green": 0.9, "blue": 0.9}
+            adv_color = self.layout.COLOR_WHITE # Fallback o específico
+            # Lógica de color advisor se maneja en estilos, aquí solo pasamos flag
+            adv_status = "ALERTA"
         else:
             adv_msg = f"✅ SALUDABLE: Tasa de ahorro del {rate:.1%}."
-            adv_color = {"red": 0.9, "green": 1.0, "blue": 0.9}
+            adv_status = "SALUDABLE"
 
-        # Fiscal Data Dinámica
+        # Fiscal
         fiscal_list = [
             ['RESUMEN FISCAL (AFIP)', 'Monto'],
             ['Total Facturado', m['ingresos']],
@@ -107,243 +158,206 @@ class DashboardBuilder:
             'meta_memory': meta_memory,
             'metrics_header': ['Ingresos', 'Gastos', 'Ahorro', 'Balance Líquido'],
             'metrics_values': [m['ingresos'], m['gastos'], m['ahorro'], m['balance']],
-            'advisor_msg': adv_msg, 'advisor_color': adv_color,
+            'advisor_msg': adv_msg, 
+            'advisor_status': adv_status,
             'meta_widget': meta_widget[0:2], 'meta_pct': meta_widget[2],
             'table_a': table_a, 'table_b': table_b, 'fiscal_data': fiscal_list
         }
 
-    def _build_meta_widget(self, mem, cap):
-        # --- CORRECCIÓN CRÍTICA (Hotfix) ---
-        # Si no hay meta, devolvemos 3 VALORES separados para evitar el IndexError
+    def _render_values(self, ws: gspread.Worksheet, data: Dict[str, Any]) -> None:
+        """Escribe valores usando constantes del Layout."""
+        L = self.layout
+        
+        ws.update(L.TITLE_CELL, [[f"📊Dashboard EconoTotal {datetime.now(self.config.TIMEZONE).year}"]])
+        
+        ws.update(L.METRICS_RANGE, [data['metrics_header']])
+        ws.update(L.METRICS_VALUES, [data['metrics_values']])
+        
+        ws.update(L.ADVISOR_CELL, [[data['advisor_msg']]])
+        ws.merge_cells(L.ADVISOR_RANGE)
+        
+        ws.update(L.META_WIDGET_START, [data['meta_widget'][0]]) 
+        ws.merge_cells(L.META_RANGE_1) 
+        ws.update(range_name=f"A{int(L.META_WIDGET_START[1:])+1}", values=[data['meta_widget'][1]]) # A9 calculation
+        ws.merge_cells(L.META_RANGE_2)
+        
+        # Tablas
+        ws.update(L.TABLE_A_HEADER, [["TOP GASTOS"]])
+        ws.update(L.TABLE_A_START, data['table_a'])
+        
+        ws.update(L.TABLE_B_HEADER, [["EVOLUCIÓN MENSUAL"]])
+        ws.update(L.TABLE_B_START, data['table_b'])
+        
+        ws.update(L.FISCAL_DATA_CELL, data['fiscal_data'])
+
+    def _build_meta_widget(self, mem: List[List[str]], cap: float) -> Tuple[List[str], List[str], float]:
         if not mem or len(mem) < 2:
             return ["⚠️ Meta no definida"], ["Registrar en hoja borrador"], 0
         
-        # 1. Extracción de Datos
         name = mem[0][0]
         target = float(mem[1][0])
         goal_date_str = mem[2][0] if len(mem) > 2 else None
-
-        # 2. Cálculos Básicos
+        
         pct = min(cap / target, 1.0) if target > 0 else 0
         row1 = [f"🎯 META: {name} | ${cap:,.0f} / ${target:,.0f} | Progreso: {pct:.1%}"]
 
-        # 3. Cálculo de Tiempo (Days Left)
         days_left = None
         if goal_date_str:
             try:
-                tz = self.config.TIMEZONE
-                target_dt = datetime.strptime(goal_date_str, "%Y-%m-%d").replace(tzinfo=None)
-                now_naive = datetime.now(tz).replace(tzinfo=None)
-                days_left = (target_dt - now_naive).days
-            except: 
-                days_left = None
+                # Asumimos que Processor ya lo normalizó a YYYY-MM-DD
+                target_date = datetime.strptime(goal_date_str, "%Y-%m-%d").date()
+                now_date = datetime.now(self.config.TIMEZONE).date()
+                days_left = (target_date - now_date).days
+            except: pass
 
-        # 4. Construcción del Mensaje Secundario (row2)
-        row2 = [""]
         needed = target - cap
-        
-        # ESCENARIO A: Objetivo Logrado
         if cap >= target:
-            surplus = cap - target
-            txt_status = "¡OBJETIVO LOGRADO!"
-            if days_left is not None and days_left > 0:
-                txt_status += f" ¡{days_left} DÍAS ANTES!"
-            
-            row2 = [f"{txt_status} Superávit: ${surplus:,.0f}."]
-        
-        # ESCENARIO B: En Proceso
+             status = f"¡OBJETIVO LOGRADO! Superávit: ${cap-target:,.0f}."
+             row2 = [status]
         else:
-            if days_left is not None:
-                if days_left > 0:
-                    monthly = needed / (days_left / 30)
-                    row2 = [f"⏳ Faltan {days_left} días. Ahorro necesario: ${monthly:,.0f}/mes."]
-                else:
-                    row2 = ["⌛ ¡Tiempo agotado! Objetivo no cumplido a tiempo."]
+            if days_left is not None and days_left > 0:
+                 monthly = needed / (days_left / 30)
+                 row2 = [f"⏳ Faltan {days_left} días. Ahorro necesario: ${monthly:,.0f}/mes."]
+            elif days_left is not None and days_left <= 0:
+                 row2 = ["⌛ ¡Tiempo agotado! Objetivo no cumplido a tiempo."]
             else:
-                row2 = [f"Falta ${needed:,.0f} para cumplir el objetivo."]
-        
+                 row2 = [f"Falta ${needed:,.0f} para cumplir el objetivo."]
+                 
         return row1, row2, pct
 
-    def _generate_style_requests(self, data):
-        """Genera JSONs para bordes y colores completos."""
-        reqs = []
-        sheet_id = self.sheet_id
+    def _generate_style_requests(self, data: Dict[str, Any]) -> List[Dict[str, Any]]:
+        requests = []
+        L = self.layout
+        sid = self.sheet_id
         
-        # Colores
-        BLUE_DARK = {"red": 0.2, "green": 0.3, "blue": 0.5}
-        BLUE_LIGHT = {"red": 0.3, "green": 0.5, "blue": 0.7}
-        GREY_DARK = {"red": 0.4, "green": 0.4, "blue": 0.4}
-        WHITE = {"red": 1, "green": 1, "blue": 1}
-        META_BG = {"red": 0.5, "green": 0.8, "blue": 0.5} if data['meta_pct'] >= 1 else {"red": 1.0, "green": 0.9, "blue": 0.8}
-
-        # Color dinámico de Meta
-        META_BG = {"red": 0.5, "green": 0.8, "blue": 0.5} if data['meta_pct'] >= 1 else {"red": 1.0, "green": 0.9, "blue": 0.8}
-
-        # Helper para bordes estándar (Tablas normales)
-        def add_borders(s_row, e_row, s_col, e_col):
-            reqs.append({
+        # Helpers
+        def set_bg(s_row, e_row, s_col, e_col, color, bold=False, fg=None):
+            fmt = {"backgroundColor": color, "horizontalAlignment": "CENTER"}
+            if bold or fg:
+                fmt["textFormat"] = {}
+                if bold: fmt["textFormat"]["bold"] = True
+                if fg: fmt["textFormat"]["foregroundColor"] = fg
+            
+            requests.append({
+                "repeatCell": {
+                    "range": {"sheetId": sid, "startRowIndex": s_row, "endRowIndex": e_row, "startColumnIndex": s_col, "endColumnIndex": e_col},
+                    "cell": {"userEnteredFormat": fmt}, "fields": "userEnteredFormat"
+                }
+            })
+            
+        def add_border(s_row, e_row, s_col, e_col, inner=True):
+            style = {"style": "SOLID"}
+            b = {"top": style, "bottom": style, "left": style, "right": style}
+            if inner:
+                b["innerHorizontal"] = style
+                b["innerVertical"] = style
+            else:
+                b["innerHorizontal"] = {"style": "NONE"}
+                b["innerVertical"] = {"style": "NONE"}
+                
+            requests.append({
                 "updateBorders": {
-                    "range": {"sheetId": sheet_id, "startRowIndex": s_row, "endRowIndex": e_row, "startColumnIndex": s_col, "endColumnIndex": e_col},
-                    "top": {"style": "SOLID"}, "bottom": {"style": "SOLID"}, "left": {"style": "SOLID"}, "right": {"style": "SOLID"},
-                    "innerHorizontal": {"style": "SOLID"}, "innerVertical": {"style": "SOLID"}
+                    "range": {"sheetId": sid, "startRowIndex": s_row, "endRowIndex": e_row, "startColumnIndex": s_col, "endColumnIndex": e_col},
+                    **b
                 }
             })
 
-        # --- 0. TÍTULO PRINCIPAL (A1) ---
-        reqs.append({
-            "repeatCell": {
-                "range": {"sheetId": sheet_id, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": 1},
-                "cell": {
-                    "userEnteredFormat": {
-                        "textFormat": {"fontSize": 16, "bold": True} # <--- AQUÍ ESTÁ LA NEGRITA Y TAMAÑO
-                    }
-                },
-                "fields": "userEnteredFormat(textFormat)"
-            }
-        })
+        # 0. Title
+        requests.append({"repeatCell": {
+            "range": {"sheetId": sid, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": 1},
+            "cell": {"userEnteredFormat": {"textFormat": {"fontSize": 16, "bold": True}}}, "fields": "userEnteredFormat(textFormat)"
+        }})
 
-        # 1. HEADER MÉTRICAS (A2:D2)
-        reqs.append({
-            "repeatCell": {
-                "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex": 0, "endColumnIndex": 4},
-                "cell": {"userEnteredFormat": {"backgroundColor": BLUE_DARK, "textFormat": {"bold": True, "foregroundColor": WHITE}, "horizontalAlignment": "CENTER"}}, "fields": "userEnteredFormat"
-            }
-        })
-        add_borders(1, 3, 0, 4) # Bordes métricas
+        # 1. Metrics
+        r = L.METRICS_BORDER_RANGE
+        set_bg(r[0], r[0]+1, r[2], r[3], L.COLOR_BLUE_DARK, True, L.COLOR_WHITE)
+        add_border(*r)
 
-        # 2. ASESOR (A5)
-        reqs.append({
-             "repeatCell": {
-                "range": {"sheetId": sheet_id, "startRowIndex": 4, "endRowIndex": 5, "startColumnIndex": 0, "endColumnIndex": 5},
-                "cell": {"userEnteredFormat": {"backgroundColor": data['advisor_color'], "textFormat": {"bold": True}, "horizontalAlignment": "CENTER"}}, "fields": "userEnteredFormat"
-            }
-        })
-        add_borders(4, 5, 0, 5)
+        # 2. Advisor
+        # Logic for color
+        adv_color = {"red": 0.9, "green": 1.0, "blue": 0.9} if data['advisor_status'] == "SALUDABLE" else {"red": 1.0, "green": 0.9, "blue": 0.9}
+        r_adv = L.ADVISOR_BORDER_IDX
+        set_bg(r_adv[0], r_adv[1], r_adv[2], r_adv[3], adv_color, True)
+        add_border(*r_adv, inner=False)
 
-        # 3. META (A7:E8)
-        reqs.append({
-             "repeatCell": {
-                "range": {"sheetId": sheet_id, "startRowIndex": 6, "endRowIndex": 8, "startColumnIndex": 0, "endColumnIndex": 5},
-                "cell": {"userEnteredFormat": {"backgroundColor": META_BG, "textFormat": {"bold": True}, "horizontalAlignment": "CENTER"}}, "fields": "userEnteredFormat"
-            }
-        })
+        # 3. Meta
+        meta_color = {"red": 0.5, "green": 0.8, "blue": 0.5} if data['meta_pct'] >= 1 else {"red": 1.0, "green": 0.9, "blue": 0.8}
+        r_met = L.META_BORDER_IDX
+        set_bg(r_met[0], r_met[1], r_met[2], r_met[3], meta_color, True)
+        add_border(*r_met)
+
+        # 4. Tables
+        # Table A Header
+        start_row = L.TABLE_START_ROW_IDX
+        set_bg(start_row, start_row+2, 0, 2, L.COLOR_BLUE_LIGHT, True, L.COLOR_WHITE)
+        add_border(start_row, start_row + 1 + len(data['table_a']), 0, 2)
         
-        # B. Bordes Unificados (Sin linea al medio)
-        # Usamos updateBorders manual para poner 'innerHorizontal': 'NONE'
-        reqs.append({
-            "updateBorders": {
-                "range": {"sheetId": sheet_id, "startRowIndex": 6, "endRowIndex": 8, "startColumnIndex": 0, "endColumnIndex": 5},
-                "top": {"style": "SOLID"}, 
-                "bottom": {"style": "SOLID"}, 
-                "left": {"style": "SOLID"}, 
-                "right": {"style": "SOLID"},
-                "innerHorizontal": {"style": "NONE"}, # <--- ESTO QUITA LA LÍNEA DEL MEDIO
-                "innerVertical": {"style": "NONE"}
-            }
-        })
+        # Table B Header
+        set_bg(start_row, start_row+2, 3, 8, L.COLOR_BLUE_LIGHT, True, L.COLOR_WHITE)
+        add_border(start_row, start_row + 14, 3, 8) # Fixed 12 months
 
-        # --- TABLAS INFERIORES ---
-        # Definimos donde empieza la cabecera (Fila 11 = Index 10)
-        START_IDX = 10 
+        # Fiscal Header
+        r_fis = L.FISCAL_BORDER_IDX
+        set_bg(r_fis[0], r_fis[0]+1, r_fis[2], r_fis[3], L.COLOR_GREY_DARK, True, L.COLOR_WHITE)
+        add_border(*r_fis)
+
+        return requests
+
+    def _generate_chart_requests(self, data: Dict[str, Any]) -> List[Dict[str, Any]]:
+        charts = []
+        sid = self.sheet_id
+        L = self.layout
+        
+        START_ROW = L.TABLE_START_ROW_IDX
         len_a = len(data['table_a'])
         len_b = len(data['table_b'])
-        len_fiscal = len(data['fiscal_data'])
 
-        # 4. TABLA A (Categorías) - A11
-        # Cabecera Azul
-        reqs.append({
-            "repeatCell": {
-                "range": {"sheetId": sheet_id, "startRowIndex": START_IDX, "endRowIndex": START_IDX+1, "startColumnIndex": 0, "endColumnIndex": 2},
-                "cell": {"userEnteredFormat": {"backgroundColor": BLUE_LIGHT, "textFormat": {"bold": True, "foregroundColor": WHITE}, "horizontalAlignment": "CENTER"}}, "fields": "userEnteredFormat"
-            }
-        })
-        # Bordes completos
-        add_borders(START_IDX, START_IDX + len_a, 0, 2)
-
-        # 5. TABLA B (Mensual) - E11
-        # Cabecera Azul
-        reqs.append({
-            "repeatCell": {
-                "range": {"sheetId": sheet_id, "startRowIndex": START_IDX, "endRowIndex": START_IDX+1, "startColumnIndex": 4, "endColumnIndex": 9},
-                "cell": {"userEnteredFormat": {"backgroundColor": BLUE_LIGHT, "textFormat": {"bold": True, "foregroundColor": WHITE}, "horizontalAlignment": "CENTER"}}, "fields": "userEnteredFormat"
-            }
-        })
-        # Bordes completos
-        add_borders(START_IDX, START_IDX + len_b, 4, 9)
-
-        # 6. TABLA FISCAL (AFIP) - H2
-        # Cabecera Gris (H2:I2 -> Index 1:2)
-        reqs.append({
-            "repeatCell": {
-                "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex": 7, "endColumnIndex": 9},
-                "cell": {"userEnteredFormat": {"backgroundColor": GREY_DARK, "textFormat": {"bold": True, "foregroundColor": WHITE}, "horizontalAlignment": "CENTER"}}, "fields": "userEnteredFormat"
-            }
-        })
-        # Bordes completos
-        add_borders(1, 1 + len_fiscal, 7, 9)
-
-        return reqs
-
-    def _generate_chart_requests(self, data):
-        """Genera los gráficos anclados en Columna K (Index 10)."""
-        chart_reqs = []
-        sheet_id = self.sheet_id
-        
-        # Índices clave para los datos
-        START_ROW = 10 # Fila 11 (donde empiezan las tablas de datos)
-        len_a = len(data['table_a'])
-        len_b = len(data['table_b'])
-        
-        # 1. GRÁFICO TORTA (Gastos)
-        # Posición: K1 -> rowIndex: 0, columnIndex: 10
-        chart_reqs.append({
+        # Pie Chart
+        charts.append({
             "addChart": {
                 "chart": {
                     "spec": {
-                        "title": "Distribución del Gasto (Sin Ahorros)",
+                        "title": "Distribución del Gasto",
                         "pieChart": {
-                            "legendPosition": "RIGHT_LEGEND",
-                            "threeDimensional": True,
-                            "domain": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": START_ROW, "endRowIndex": START_ROW+len_a, "startColumnIndex": 0, "endColumnIndex": 1}]}},
-                            "series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": START_ROW, "endRowIndex": START_ROW+len_a, "startColumnIndex": 1, "endColumnIndex": 2}]}}
+                            "legendPosition": "RIGHT_LEGEND", "threeDimensional": True,
+                            "domain": {"sourceRange": {"sources": [{"sheetId": sid, "startRowIndex": START_ROW, "endRowIndex": START_ROW+len_a, "startColumnIndex": 0, "endColumnIndex": 1}]}},
+                            "series": {"sourceRange": {"sources": [{"sheetId": sid, "startRowIndex": START_ROW, "endRowIndex": START_ROW+len_a, "startColumnIndex": 1, "endColumnIndex": 2}]}}
                         }
                     },
                     "position": {
                         "overlayPosition": {
-                            "anchorCell": {"sheetId": sheet_id, "rowIndex": 0, "columnIndex": 10}, # K1
-                            "widthPixels": 450, "heightPixels": 320
+                            "anchorCell": {"sheetId": sid, "rowIndex": L.PIE_CHART_ROW_IDX, "columnIndex": L.CHART_COL_IDX},
+                            "widthPixels": 550, "heightPixels": 320
                         }
                     }
                 }
             }
         })
-
-        # 2. GRÁFICO BARRAS (Evolución)
-        # Posición: K16 -> rowIndex: 15, columnIndex: 10
-        chart_reqs.append({
+        
+        # Bar Chart
+        charts.append({
             "addChart": {
                 "chart": {
                     "spec": {
-                        "title": "Ingresos vs Gastos Reales (Evolución)",
+                        "title": "Evolución Mensual",
                         "basicChart": {
-                            "chartType": "COLUMN",
-                            "legendPosition": "TOP_LEGEND",
+                            "chartType": "COLUMN", "legendPosition": "TOP_LEGEND",
                             "axis": [{"position": "BOTTOM_AXIS", "title": "Mes"}, {"position": "LEFT_AXIS", "title": "Monto"}],
-                            "domains": [{"domain": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": START_ROW, "endRowIndex": START_ROW+len_b, "startColumnIndex": 4, "endColumnIndex": 5}]}}}], 
+                            "domains": [{"domain": {"sourceRange": {"sources": [{"sheetId": sid, "startRowIndex": START_ROW, "endRowIndex": START_ROW+len_b, "startColumnIndex": 3, "endColumnIndex": 4}]}}}], 
                             "series": [
-                                {"series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": START_ROW, "endRowIndex": START_ROW+len_b, "startColumnIndex": 5, "endColumnIndex": 6}]}}, "targetAxis": "LEFT_AXIS"}, # Ingresos
-                                {"series": {"sourceRange": {"sources": [{"sheetId": sheet_id, "startRowIndex": START_ROW, "endRowIndex": START_ROW+len_b, "startColumnIndex": 6, "endColumnIndex": 7}]}}, "targetAxis": "LEFT_AXIS"}  # Gastos
+                                {"series": {"sourceRange": {"sources": [{"sheetId": sid, "startRowIndex": START_ROW, "endRowIndex": START_ROW+len_b, "startColumnIndex": 4, "endColumnIndex": 5}]}}, "targetAxis": "LEFT_AXIS"},
+                                {"series": {"sourceRange": {"sources": [{"sheetId": sid, "startRowIndex": START_ROW, "endRowIndex": START_ROW+len_b, "startColumnIndex": 5, "endColumnIndex": 6}]}}, "targetAxis": "LEFT_AXIS"}
                             ]
                         }
                     },
                     "position": {
                         "overlayPosition": {
-                            "anchorCell": {"sheetId": sheet_id, "rowIndex": 15, "columnIndex": 10}, # K16
-                            "widthPixels": 600, "heightPixels": 350
+                            "anchorCell": {"sheetId": sid, "rowIndex": L.BAR_CHART_ROW_IDX, "columnIndex": L.CHART_COL_IDX},
+                            "widthPixels": 650, "heightPixels": 350
                         }
                     }
                 }
             }
         })
-
-        return chart_reqs
+        
+        return charts

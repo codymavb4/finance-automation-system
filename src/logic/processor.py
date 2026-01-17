@@ -1,19 +1,21 @@
 import dateparser
 import re
+import unicodedata
 from datetime import datetime
+from typing import List, Any, Optional, Tuple, Dict, Union
 
 class TransactionProcessor:
     def __init__(self, config):
         self.config = config
         self.tz = config.TIMEZONE
 
-    def process_batch(self, raw_rows):
+    def process_batch(self, raw_rows: List[List[Any]]) -> Tuple[List[List[Any]], List[List[Any]]]:
         """
         Procesa un lote de filas crudas del borrador.
         Devuelve una tupla: (filas_limpias, metas_encontradas)
         """
-        clean_rows = []
-        metas = []
+        clean_rows: List[List[Any]] = []
+        metas: List[List[Any]] = []
 
         for row in raw_rows:
             if not any(row): continue
@@ -28,7 +30,7 @@ class TransactionProcessor:
                 if meta: metas.append(meta)
                 continue 
             
-            # 2. Ignorar instrucciones y Mensajes del Bot (CORRECCIÓN AQUÍ)
+            # 2. Ignorar instrucciones y Mensajes del Bot
             # Filtramos si dice "Pegar aquí" O si dice "DATA PROCESADA"
             if "PEGAR AQUÍ" in first_cell or "DATA PROCESADA" in first_cell: 
                 continue
@@ -39,22 +41,48 @@ class TransactionProcessor:
             
         return clean_rows, metas
 
-    def _extract_meta(self, row):
+    def _extract_meta(self, row: List[Any]) -> Optional[List[str]]:
         """Busca y extrae la meta en formato: META: Nombre, Monto, Fecha"""
         for cell in row:
             cell_str = str(cell).strip()
             if cell_str.upper().startswith("META:"):
+                # Limpieza inicial
                 try:
-                    parts = cell_str.split(',')
-                    nombre = parts[0].split(':')[1].strip()
+                    content = cell_str.split(':', 1)[1].strip()
+                    
+                    # Intento 1: Separado por comas (Estándar)
+                    if ',' in content:
+                        parts = content.split(',')
+                    # Intento 2: Separado por espacios (Auto corrección)
+                    else:
+                        parts = content.split()
+                    
+                    if len(parts) < 2:
+                         print(f"⚠️ Alerta: Meta malformada '{cell_str}'. Se requieren al menos Nombre y Monto.")
+                         return None
+
+                    nombre = parts[0].strip()
                     monto = parts[1].strip()
-                    fecha = parts[2].strip() if len(parts) > 2 else ""
-                    return [nombre, monto, fecha]
-                except: return None
+                    raw_date = parts[2].strip() if len(parts) > 2 else ""
+
+                    # Normalización de Fecha (YYYY-MM-DD)
+                    clean_date = ""
+                    if raw_date:
+                        dt = dateparser.parse(raw_date, languages=['es', 'en'], settings={'DATE_ORDER': 'DMY'})
+                        if dt:
+                            clean_date = dt.strftime("%Y-%m-%d")
+                        else:
+                            print(f"⚠️ Alerta: Fecha meta '{raw_date}' no reconocida. Se ignorará.")
+                    
+                    print(f"✅ Meta Parseada: {nombre} | ${monto} | {clean_date}")
+                    return [nombre, monto, clean_date]
+                except Exception as e:
+                    print(f"⚠️ Error parseando Meta '{cell_str}': {e}")
+                    return None
         return None
 
-    def _smart_parse_row(self, row_values):
-        parsed = {'fecha': None, 'desc': [], 'monto': None, 'cat': 'Varios', 'tipo': 'Gasto'}
+    def _smart_parse_row(self, row_values: List[Any]) -> Optional[List[Any]]:
+        parsed: Dict[str, Any] = {'fecha': None, 'desc': [], 'monto': None, 'cat': 'Varios', 'tipo': 'Gasto'}
         items = [str(x).strip() for x in row_values if str(x).strip()]
 
         for item in items:
@@ -76,7 +104,7 @@ class TransactionProcessor:
                     val = float(clean)
                     parsed['monto'] = val
                     continue
-                except: pass
+                except ValueError: pass
             
             # C. Lógica Híbrida MEJORADA (Texto + Número en la misma celda)
             if parsed['monto'] is None:
@@ -99,7 +127,7 @@ class TransactionProcessor:
                         # Filtramos años (2025, 2026...) para no confundirlos con precio
                         if not (2000 < val < 2100):
                             candidates.append((val, match.group(0))) # Guardamos (Valor, TextoOriginal)
-                    except: pass
+                    except ValueError: pass
                 
                 # 2. Si encontramos candidatos, ELEGIMOS EL MAYOR (Precio)
                 if candidates:

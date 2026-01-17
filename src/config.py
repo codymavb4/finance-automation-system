@@ -1,31 +1,84 @@
 import os
 import pytz
+import json
+from dataclasses import dataclass, field
+from typing import Dict, List, Tuple
 from dotenv import load_dotenv
 from google.oauth2.service_account import Credentials
-import json
+
+@dataclass(frozen=True)
+class DashboardLayout:
+    """Configuración Centralizada del Layout del Dashboard."""
+    # --- COORDENADAS (1-based para gspread, 0-based para API) ---
+    
+    # Header
+    TITLE_CELL: str = "A1"
+    
+    # Métricas (KPIs)
+    METRICS_RANGE: str = "A3:D3" # Headers
+    METRICS_VALUES: str = "A4:D4" # Values
+    METRICS_BORDER_RANGE: Tuple[int, int, int, int] = (2, 4, 0, 4) # Index 0-based: RowStart, RowEnd, ColStart, ColEnd
+    
+    # Asesor
+    ADVISOR_CELL: str = "A6"
+    ADVISOR_RANGE: str = "A6:E6"
+    ADVISOR_BORDER_IDX: Tuple[int, int, int, int] = (5, 6, 0, 5)
+    
+    # Meta
+    META_WIDGET_START: str = "A8"
+    META_RANGE_1: str = "A8:E8"
+    META_RANGE_2: str = "A9:E9"
+    META_BORDER_IDX: Tuple[int, int, int, int] = (7, 9, 0, 5)
+    
+    # Tablas
+    TABLE_START_ROW_IDX: int = 10 # Fila 11 (0-based index)
+    
+    TABLE_A_HEADER: str = "A11"
+    TABLE_A_START: str = "A12"
+    TABLE_A_COLS: int = 2
+    
+    TABLE_B_HEADER: str = "D11"
+    TABLE_B_START: str = "D12"
+    TABLE_B_COLS: int = 5
+    TABLE_B_MONTHS: int = 12
+    
+    FISCAL_DATA_CELL: str = "G2"
+    FISCAL_BORDER_IDX: Tuple[int, int, int, int] = (1, 6, 6, 8)
+
+    # Gráficos (Column Index J = 9)
+    CHART_COL_IDX: int = 9 
+    PIE_CHART_ROW_IDX: int = 0
+    BAR_CHART_ROW_IDX: int = 15
+
+    # --- COLORES RGB (0-1) ---
+    COLOR_BLUE_DARK: dict = field(default_factory=lambda: {"red": 0.2, "green": 0.3, "blue": 0.5})
+    COLOR_BLUE_LIGHT: dict = field(default_factory=lambda: {"red": 0.3, "green": 0.5, "blue": 0.7})
+    COLOR_GREY_DARK: dict = field(default_factory=lambda: {"red": 0.4, "green": 0.4, "blue": 0.4})
+    COLOR_WHITE: dict = field(default_factory=lambda: {"red": 1, "green": 1, "blue": 1})
 
 class Config:
     def __init__(self):
         load_dotenv()
-        self.SHEET_NAME = os.getenv("SHEET_NAME", "Finance_Automation_Test")
-        self.CREDS_JSON = os.getenv("GCP_SERVICE_ACCOUNT_JSON")
+        self.SHEET_NAME: str = os.getenv("SHEET_NAME", "Finance_Automation_Test")
+        self.CREDS_JSON: str = os.getenv("GCP_SERVICE_ACCOUNT_JSON", "")
         self.TIMEZONE = pytz.timezone('America/Argentina/Buenos_Aires')
-        self.COUNTRY = os.getenv("COUNTRY", "AR")
+        self.COUNTRY: str = os.getenv("COUNTRY", "AR")
+        
+        # Layout Instance
+        self.LAYOUT = DashboardLayout()
 
         if not self.CREDS_JSON:
             raise ValueError("❌ Falta GCP_SERVICE_ACCOUNT_JSON en .env")
 
-    def get_credentials(self):
+    def get_credentials(self) -> Credentials:
         return Credentials.from_service_account_info(
             json.loads(self.CREDS_JSON), 
             scopes=["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
         )
 
     @property
-    # --- CONFIGURACIÓN DE JERARQUÍA ---
-    # 1. PRIORITY_KEYWORDS: Se evalúan PRIMERO.
-    # Contiene Impuestos, Deducibles y Deudas que deben detectarse antes que categorías genéricas.
-    def PRIORITY_KEYWORDS(self):
+    def PRIORITY_KEYWORDS(self) -> Dict[str, str]:
+        # ... (Mantener diccionario exacto para no romper lógica de negocio)
         return {
             # --- FISCAL Y DEDUCIBLES (Prioridad Alta) ---
             'monotributo': 'Impuestos - Monotributo',
@@ -46,8 +99,8 @@ class Config:
             'domestica': 'Deducible - Domestica',
             'empleada': 'Deducible - Domestica',
             'casas particulares': 'Deducible - Domestica',
-            'donacion': 'Deducible - Donaciones',
-            'fundacion': 'Deducible - Donaciones',
+            'donación': 'Deducible - Donaciones',
+            'fundación': 'Deducible - Donaciones',
             'hipoteca': 'Deducible - Hipoteca',
             'equipamiento': 'Deducible - Equipamiento',
 
@@ -63,9 +116,8 @@ class Config:
         }
 
     @property
-    # 2. STANDARD_KEYWORDS: Se evalúan DESPUÉS.
-    # Contiene Ingresos y Gastos Generales.
-    def STANDARD_KEYWORDS(self):
+    def STANDARD_KEYWORDS(self) -> Dict[str, str]:
+        # ... (Mantener diccionario exacto)
         return {
             # --- INGRESOS ---
             'sueldo': 'Ingresos',
@@ -86,6 +138,7 @@ class Config:
             'aguinaldo': 'Ingresos',
             'rescate': 'Ingresos',
             # --- AHORRO E INVERSION ---
+            'fondo': 'Ahorro e Inversion',
             'plazo fijo': 'Ahorro e Inversion',
             'inversion': 'Ahorro e Inversion',
             'dolar': 'Ahorro e Inversion',
