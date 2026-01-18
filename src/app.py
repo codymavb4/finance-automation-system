@@ -1,7 +1,7 @@
 from src.config import Config
 from src.services.google_sheets import GoogleSheetClient
 from src.logic.processor import TransactionProcessor
-from src.logic.dashboard import DashboardBuilder
+# from src.logic.dashboard import DashboardBuilder
 
 class FinanceApp:
     def run(self) -> None:
@@ -11,7 +11,8 @@ class FinanceApp:
         conf = Config()
         sheets = GoogleSheetClient(conf)
         processor = TransactionProcessor(conf)
-        dashboard = DashboardBuilder(sheets, conf)
+        # dashboard = DashboardBuilder(sheets, conf)
+
 
         # 2. ETL (Extract, Transform, Load)
         ws_borr, raw_rows = sheets.read_borrador()
@@ -41,13 +42,14 @@ class FinanceApp:
                 sheets.clean_borrador(ws_borr)
         
         # 3. Reporting (Regeneración Visual)
-        if new_transactions_count > 0 or meta_para_guardar:
-            print("📊 Actualizando Dashboard...")
-        else:
-             print("ℹ️ No hubo cambios, pero regenerando vistas por seguridad...")
+        # DEPRECATED: El renderizado visual ahora se maneja vía Streamlit (Web App)
+        # if new_transactions_count > 0 or meta_para_guardar:
+        #     print("📊 Actualizando Dashboard...")
+        # else:
+        #      print("ℹ️ No hubo cambios, pero regenerando vistas por seguridad...")
 
         # Pasamos la nueva meta detectada (si existe) para actualización inmediata
-        dashboard.update_visuals(new_meta=meta_para_guardar)
+        # dashboard.update_visuals(new_meta=meta_para_guardar)
 
         # 4. Persistencia de Meta (Respaldo)
         # Se guarda en Z1 *después* de que el dashboard ha sido recreado
