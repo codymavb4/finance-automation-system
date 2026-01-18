@@ -1,6 +1,13 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
+
+# Obtiene la ruta absoluta de la carpeta raíz del proyecto
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
+# Si la ruta no está en el sistema, la agrega
+if project_root not in sys.path:
+    sys.path.append(project_root)
+
 from src.config import Config
 from src.services.google_sheets import GoogleSheetClient
 from src.logic.analytics import FinancialAnalytics
