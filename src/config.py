@@ -1,6 +1,7 @@
 import os
 import pytz
 import json
+import streamlit as st
 from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 from dotenv import load_dotenv
@@ -60,19 +61,35 @@ class Config:
     def __init__(self):
         load_dotenv()
         self.SHEET_NAME: str = os.getenv("SHEET_NAME", "Finance_Automation_Test")
-        self.CREDS_JSON: str = os.getenv("GCP_SERVICE_ACCOUNT_JSON", "")
         self.TIMEZONE = pytz.timezone('America/Argentina/Buenos_Aires')
         self.COUNTRY: str = os.getenv("COUNTRY", "AR")
         
         # Layout Instance
         self.LAYOUT = DashboardLayout()
 
-        if not self.CREDS_JSON:
-            raise ValueError("❌ Falta GCP_SERVICE_ACCOUNT_JSON en .env")
+        # --- LÓGICA HÍBRIDA (NUBE vs LOCAL) ---
+        self.creds_dict = None
+
+        # 1. Intenta leer de Streamlit Secrets (Nube)
+        # El TOML se convierte automáticamente en diccionario aquí
+        if "gcp_service_account" in st.secrets:
+            self.creds_dict = dict(st.secrets["gcp_service_account"])
+        
+        # 2. Si no está en la nube, intenta leer del .env (Local)
+        elif os.getenv("GCP_SERVICE_ACCOUNT_JSON"):
+            try:
+                self.creds_dict = json.loads(os.getenv("GCP_SERVICE_ACCOUNT_JSON"))
+            except json.JSONDecodeError:
+                pass
+
+        # 3. Validación Final
+        if not self.creds_dict:
+            raise ValueError("❌ Falta GCP_SERVICE_ACCOUNT_JSON en .env o en Secrets")
 
     def get_credentials(self) -> Credentials:
+        # Ya tenemos el diccionario listo, no hace falta json.loads
         return Credentials.from_service_account_info(
-            json.loads(self.CREDS_JSON), 
+            self.creds_dict, 
             scopes=["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
         )
 
