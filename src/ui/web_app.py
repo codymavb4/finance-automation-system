@@ -1,6 +1,18 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
+import sys
+import os
+
+# --- INICIO DEL PARCHE OBLIGATORIO ---
+# 1. Obtenemos la ruta absoluta de donde está ESTE archivo
+current_dir = os.path.dirname(os.path.abspath(__file__))
+# 2. Subimos dos niveles (de ui -> src -> raiz)
+root_path = os.path.abspath(os.path.join(current_dir, "../../"))
+# 3. Insertamos la raíz al principio de la lista de búsqueda
+sys.path.insert(0, root_path)
+# --- FIN DEL PARCHE ---
+
 from src.config import Config
 from src.services.google_sheets import GoogleSheetClient
 from src.logic.analytics import FinancialAnalytics
