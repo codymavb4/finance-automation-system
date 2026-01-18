@@ -60,29 +60,39 @@ class DashboardLayout:
 class Config:
     def __init__(self):
         load_dotenv()
-        self.SHEET_NAME: str = os.getenv("SHEET_NAME", "Finance_Automation_Test")
         self.TIMEZONE = pytz.timezone('America/Argentina/Buenos_Aires')
         self.COUNTRY: str = os.getenv("COUNTRY", "AR")
-        
-        # Layout Instance
         self.LAYOUT = DashboardLayout()
 
-        # --- LÓGICA HÍBRIDA (NUBE vs LOCAL) ---
-        self.creds_dict = None
+        # --- 1. DETECCIÓN DE USUARIO (Multi-Cliente) ---
+        # Intentamos obtener el email del usuario logueado en Streamlit
+        try:
+            # st.experimental_user devuelve un objeto con email si está logueado
+            user_email = st.experimental_user.email
+        except:
+            user_email = None
 
-        # 1. Intenta leer de Streamlit Secrets (Nube)
-        # El TOML se convierte automáticamente en diccionario aquí
+        # --- 2. SELECCIÓN DE HOJA (Routing) ---
+        # Buscamos si el email tiene una hoja asignada en los Secrets
+        if user_email and "clients" in st.secrets and user_email in st.secrets["clients"]:
+            self.SHEET_NAME = st.secrets["clients"][user_email]
+            print(f"✅ Usuario detectado: {user_email}. Cargando hoja: {self.SHEET_NAME}")
+        else:
+            # FALLBACK: Si estamos en local (mi PC) o el email no está en la lista
+            # Usamos la hoja por defecto del .env o una fija
+            self.SHEET_NAME = os.getenv("SHEET_NAME", "Finance_Automation_Test")
+            print(f"⚠️ Usuario no identificado o Local. Usando hoja por defecto: {self.SHEET_NAME}")
+
+        # --- 3. CARGA DE CREDENCIALES (Híbrida) ---
+        self.creds_dict = None
         if "gcp_service_account" in st.secrets:
             self.creds_dict = dict(st.secrets["gcp_service_account"])
-        
-        # 2. Si no está en la nube, intenta leer del .env (Local)
         elif os.getenv("GCP_SERVICE_ACCOUNT_JSON"):
             try:
                 self.creds_dict = json.loads(os.getenv("GCP_SERVICE_ACCOUNT_JSON"))
             except json.JSONDecodeError:
                 pass
 
-        # 3. Validación Final
         if not self.creds_dict:
             raise ValueError("❌ Falta GCP_SERVICE_ACCOUNT_JSON en .env o en Secrets")
 
