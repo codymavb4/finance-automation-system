@@ -1,16 +1,34 @@
 import streamlit as st
-import pandas as pd
-import plotly.express as px
+import sys
+import os
 
-# Obtiene la ruta absoluta de la carpeta raíz del proyecto
-project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
-# Si la ruta no está en el sistema, la agrega
+# --- CORRECCIÓN ROBUSTA DE RUTAS (SOLUCIÓN DEFINITIVA) ---
+# 1. Obtenemos la ruta absoluta de este archivo (web_app.py)
+current_dir = os.path.dirname(os.path.abspath(__file__))
+
+# 2. Subimos dos niveles para llegar a la raíz del proyecto
+# De: .../finance-automation-system/src/ui
+# A:  .../finance-automation-system
+project_root = os.path.abspath(os.path.join(current_dir, "../../"))
+
+# 3. Insertamos la raíz en la POSICIÓN 0 (Al principio de todo)
+# Esto obliga a Python a buscar aquí antes que en cualquier librería instalada.
 if project_root not in sys.path:
-    sys.path.append(project_root)
+    sys.path.insert(0, project_root)
 
-from src.config import Config
-from src.services.google_sheets import GoogleSheetClient
-from src.logic.analytics import FinancialAnalytics
+# 4. Debug (Opcional: ayuda a ver en logs si funcionó)
+print(f"✅ Raíz del proyecto agregada: {project_root}")
+# ---------------------------------------------------------
+
+# Ahora los imports deberían funcionar sin fallas
+try:
+    from src.config import Config
+    from src.services.google_sheets import GoogleSheetClient
+    from src.logic.analytics import FinancialAnalytics
+except ModuleNotFoundError as e:
+    st.error(f"❌ Error Crítico de Importación: {e}")
+    st.info(f"Rutas actuales: {sys.path}")
+    st.stop()
 
 # --- Configuración Visual ---
 st.set_page_config(
