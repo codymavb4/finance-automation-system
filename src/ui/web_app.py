@@ -89,9 +89,6 @@ if settings.SHEET_NAME is None:
         st.stop() # 🛑 AQUÍ MUERE EL CÓDIGO SI NO TIENE PERMISO Y NO SE LOGUEÓ
 
 
-    else:
-        st.stop() # 🛑 AQUÍ MUERE EL CÓDIGO SI NO TIENE PERMISO Y NO SE LOGUEÓ
-
     # ---------------------------------------------------------
     # 🎨 ESTILOS Y DASHBOARD
     # ---------------------------------------------------------
