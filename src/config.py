@@ -65,9 +65,9 @@ class Config:
         self.LAYOUT = DashboardLayout()
 
         # --- 1. LÓGICA DE SELECCIÓN DE HOJA (Routing Estricto) ---
-        self.SHEET_NAME = None  # <--- EMPEZAMOS VACÍOS
+        self.SHEET_NAME = None  # <--- INICIALIZACIÓN POR DEFECTO
 
-        # A) Detectar usuario (Normalizamos a minúsculas para evitar errores)
+        # A) Detectar usuario (Normalizamos a minúsculas)
         try:
             user_email = st.experimental_user.email
             if user_email:
@@ -75,27 +75,30 @@ class Config:
         except:
             user_email = None
 
-        # B) Buscar en la lista de clientes (Nube)
-        # Convertimos las claves de secrets a minúsculas por si acaso
-        if user_email:
-            if "clients" in st.secrets:
+        # B) CLOUD MODE: Si existen secretos de clientes, USARLOS EXCLUSIVAMENTE
+        if "clients" in st.secrets:
+            if user_email:
                 clients_dict = {k.lower(): v for k, v in st.secrets["clients"].items()}
                 
                 if user_email in clients_dict:
                     self.SHEET_NAME = clients_dict[user_email]
                     print(f"✅ Acceso Cliente: {user_email} -> {self.SHEET_NAME}")
                 else:
+                    # Usuario detectado pero NO autorizado -> BLOQUEO
+                    print(f"⛔ Acceso Denegado: {user_email} no está en lista.")
                     self.SHEET_NAME = None 
             else:
+                # No hay usuario detectado en Cloud -> BLOQUEO
+                # (Previene que un refresh rápido tome basura del env)
                 self.SHEET_NAME = None 
         
-        # C) Fallback: SOLO si NO estamos en modo multi-tenant (sin secrets de clientes)
-        # Si hay secrets de clientes, ENTONCES el fallback está PROHIBIDO para prevenir fugas
-        elif "clients" not in st.secrets and os.path.exists(".env") and os.getenv("SHEET_NAME"):
+        # C) LOCAL MODE: Fallback a .env SOLO si NO estamos en Cloud
+        elif os.path.exists(".env") and os.getenv("SHEET_NAME"):
             self.SHEET_NAME = os.getenv("SHEET_NAME")
             print(f"🔧 Modo Local. Hoja: {self.SHEET_NAME}")
+            
         else:
-             # Si hay clientes configurados pero no reconocimos al usuario -> None
+            # Ni Cloud ni Local -> Nada.
             self.SHEET_NAME = None
 
         # --- 2. CARGA DE CREDENCIALES ---
