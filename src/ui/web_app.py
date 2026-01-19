@@ -84,40 +84,17 @@ if settings.SHEET_NAME is None:
     if 'manual_sheet_id' in st.session_state:
         # Sobrescribimos la config para continuar
         settings.SHEET_NAME = st.session_state['manual_sheet_id']
-        st.info(f"🔑 Sesión Temporal: {st.session_state['manual_user_email']}")
+        st.success(f"🔓 Sesión Activa: {st.session_state['manual_user_email']}") # Mensaje más profesional
     else:
         st.stop() # 🛑 AQUÍ MUERE EL CÓDIGO SI NO TIENE PERMISO Y NO SE LOGUEÓ
 
 
-# 🛑 DEBUG MODE (Para detectar fugas)
-# Mostrar info de sesión en el sidebar
-with st.sidebar:
-    st.header("🔧 Debug / Diagnóstico")
-    try:
-        debug_email = st.experimental_user.email
-    except:
-        debug_email = "No Detectado"
-        
-    st.write(f"**Usuario:** {debug_email}")
-    
-    if settings.SHEET_NAME:
-        # Enmascarar ID
-        masked_id = settings.SHEET_NAME[:5] + "..." + settings.SHEET_NAME[-5:]
-        st.write(f"**Hoja ID:** {masked_id}")
-        st.write(f"**Fuente:** {getattr(settings, 'CONFIG_SOURCE', 'Unknown')}")
-        
-        if "Finance_Automation_Test" in settings.SHEET_NAME:
-            st.error("⚠️ ESTÁS VIENDO DATOS DE PRUEBA")
     else:
-        st.write("**Hoja ID:** N/A")
-        st.write(f"**Fuente:** {getattr(settings, 'CONFIG_SOURCE', 'Unknown')}")
-        
-    if st.button("🗑️ Borrar Caché Local"):
-        st.cache_data.clear()
-        st.cache_resource.clear()
-        st.rerun()
+        st.stop() # 🛑 AQUÍ MUERE EL CÓDIGO SI NO TIENE PERMISO Y NO SE LOGUEÓ
 
-    st.markdown("---")
+    # ---------------------------------------------------------
+    # 🎨 ESTILOS Y DASHBOARD
+    # ---------------------------------------------------------
 
 # Estilos CSS Custom para compactar y tema oscuro
 st.markdown("""
