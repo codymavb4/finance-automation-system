@@ -7,7 +7,7 @@ from src.config import Config
 # Formato: "Nombre": "ID_DE_LA_HOJA"
 CLIENTS_TO_PROCESS = {
     "JUAN_ADMIN": "1aVT-swpTypgMC202AffTfV125Dyi8-a0Y6EdrrScXYM",
-    "CLIENTE_SOLODESIGN": "1Vr4CAxsM6UOHVfsh2I-Bm25SPplVWQBfSuxoCjCQi5Y",
+    "CLIENTE_ECONOTOTAL": "1Vr4CAxsM6UOHVfsh2I-Bm25SPplVWQBfSuxoCjCQi5Y", # Hoja ID o Nombre "EconoTotal"
 }
 
 import time
