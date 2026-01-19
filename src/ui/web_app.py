@@ -35,11 +35,20 @@ st.set_page_config(
 # 2. Inicializamos la Configuración para ver quién es el usuario
 try:
     settings = Settings()
+    
+    # 2.1 RECUPERACIÓN DE SESIÓN (Prioritario antes de mostrar login)
+    if 'manual_sheet_id' in st.session_state:
+        settings.SHEET_NAME = st.session_state['manual_sheet_id']
+        # Mensaje discreto de restauración
+        if 'login_success_shown' not in st.session_state:
+            st.toast(f"🔓 Sesión Activa: {st.session_state['manual_user_email']}", icon="✅")
+            st.session_state['login_success_shown'] = True
+
 except Exception as e:
     st.error(f"Error crítico de sistema: {e}")
     st.stop()
 
-# 3. EL MURO: Si SHEET_NAME es None, detenemos todo.
+# 3. EL MURO: SOLO mostramos Login si tras recuperar sesión sigue siendo None
 if settings.SHEET_NAME is None:
     # Intentamos obtener el email para el mensaje
     try:
@@ -56,42 +65,41 @@ if settings.SHEET_NAME is None:
     """, unsafe_allow_html=True)
 
     # LOGIN MANUAL DE EMERGENCIA
-    email_input = st.text_input("Ingresa tu Email Registrado:", placeholder="ejemplo@gmail.com")
+    col_log1, col_log2 = st.columns([2, 1])
+    with col_log1:
+        email_input = st.text_input("Ingresa tu Email Registrado:", placeholder="ejemplo@gmail.com")
     
-    if st.button("🔓 Validar Identidad"):
-        if email_input:
-            email_key = email_input.strip().lower()
-            
-            # Validación Directa contra Secrets
-            if "clients" in st.secrets:
-                clients_dict = {k.lower(): v for k, v in st.secrets["clients"].items()}
+    with col_log2:
+        st.write("") # Spacer
+        st.write("") 
+        if st.button("🔓 Validar Identidad"):
+            if email_input:
+                email_key = email_input.strip().lower()
                 
-                if email_key in clients_dict:
-                    # ÉXITO: Recargamos usando este ID
-                    sheet_id_manual = clients_dict[email_key]
-                    st.session_state['manual_sheet_id'] = sheet_id_manual
-                    st.session_state['manual_user_email'] = email_key
-                    st.success("✅ Identidad Validada. Cargando tu Dashboard...")
-                    st.rerun()
+                # Validación Directa contra Secrets
+                if "clients" in st.secrets:
+                    clients_dict = {k.lower(): v for k, v in st.secrets["clients"].items()}
+                    
+                    if email_key in clients_dict:
+                        # ÉXITO: Guardamos en Session State
+                        sheet_id_manual = clients_dict[email_key]
+                        st.session_state['manual_sheet_id'] = sheet_id_manual
+                        st.session_state['manual_user_email'] = email_key
+                        # No mostramos success aquí, hacemos rerun y el toast de arriba saldrá
+                        st.rerun()
+                    else:
+                        st.error("❌ Email no autorizado. Contacta a soporte.")
                 else:
-                    st.error("❌ Email no autorizado. Contacta a soporte.")
+                    st.error("❌ Error de configuración en el servidor.")
             else:
-                st.error("❌ Error de configuración en el servidor.")
-        else:
-            st.warning("⚠️ Por favor ingresa un email.")
+                st.warning("⚠️ Por favor ingresa un email.")
     
-    # Si ya tenemos sesión manual validada, la usamos
-    if 'manual_sheet_id' in st.session_state:
-        # Sobrescribimos la config para continuar
-        settings.SHEET_NAME = st.session_state['manual_sheet_id']
-        st.success(f"🔓 Sesión Activa: {st.session_state['manual_user_email']}") # Mensaje más profesional
-    else:
-        st.stop() # 🛑 AQUÍ MUERE EL CÓDIGO SI NO TIENE PERMISO Y NO SE LOGUEÓ
+    # Si llegamos aquí y sigue siendo None, paramos
+    st.stop() 
 
-
-    # ---------------------------------------------------------
-    # 🎨 ESTILOS Y DASHBOARD
-    # ---------------------------------------------------------
+# ---------------------------------------------------------
+# 🎨 ESTILOS Y DASHBOARD
+# ---------------------------------------------------------
 
 # Estilos CSS Custom para compactar y tema oscuro
 st.markdown("""
