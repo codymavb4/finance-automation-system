@@ -66,14 +66,17 @@ if settings.SHEET_NAME is None:
     """, unsafe_allow_html=True)
 
     # LOGIN MANUAL DE EMERGENCIA
-    col_log1, col_log2 = st.columns([2, 1])
-    with col_log1:
-        email_input = st.text_input("Ingresa tu Email Registrado:", placeholder="ejemplo@gmail.com")
-    
-    with col_log2:
-        st.write("") # Spacer
-        st.write("") 
-        if st.button("🔓 Validar Identidad"):
+    with st.form("auth_form"):
+        col_log1, col_log2 = st.columns([2, 1])
+        with col_log1:
+            email_input = st.text_input("Ingresa tu Email Registrado:", placeholder="ejemplo@gmail.com")
+        
+        with col_log2:
+            st.write("") # Spacer
+            st.write("") 
+            submitted = st.form_submit_button("🔓 Validar Identidad")
+        
+        if submitted:
             if email_input:
                 email_key = email_input.strip().lower()
                 
