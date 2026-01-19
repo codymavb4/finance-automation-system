@@ -3,6 +3,7 @@ import pandas as pd
 import plotly.express as px
 import sys
 import os
+import base64
 from datetime import datetime
 
 # --- INICIO DEL PARCHE OBLIGATORIO ---
@@ -189,7 +190,6 @@ def load_data(sheet_name):
     
     return raw_data, meta_config
 
-import base64
 
 # --- Main App ---
 def main():
