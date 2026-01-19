@@ -5,3 +5,4 @@ dateparser
 pytz
 plotly
 streamlit
+google-generativeai

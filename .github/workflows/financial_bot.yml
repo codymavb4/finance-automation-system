@@ -29,6 +29,7 @@ jobs:
 
       - name: Run Financial Bot
         env:
-          # Aquí inyectamos el secreto que crearemos en GitHub
+          # Aquí inyectamos los secretos de GitHub
           GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
         run: python main.py

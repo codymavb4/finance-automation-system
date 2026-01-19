@@ -2,10 +2,10 @@ import pandas as pd
 import gspread
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple, Union
-from src.config import Config
+from src.settings import Settings
 
 class DashboardBuilder:
-    def __init__(self, sheet_client: Any, config: Config):
+    def __init__(self, sheet_client: Any, config: Settings):
         self.client = sheet_client
         self.config = config
         self.layout = config.LAYOUT
@@ -198,6 +198,10 @@ class DashboardBuilder:
         target = float(mem[1][0])
         goal_date_str = mem[2][0] if len(mem) > 2 else None
         
+        # Corrección Lógica: Si el target es 1 (default) o 0, no mostrar barra de progreso rota
+        if target <= 1:
+             return ["🎯 META: No definida"], ["Define una meta en el Borrador (ej: 'META: Auto, 5000')"], 0
+
         pct = min(cap / target, 1.0) if target > 0 else 0
         row1 = [f"🎯 META: {name} | ${cap:,.0f} / ${target:,.0f} | Progreso: {pct:.1%}"]
 

@@ -8,26 +8,22 @@ class GoogleSheetClient:
         self.config = config
         self.client = gspread.authorize(config.get_credentials())
         
-        # 🟢 SMART OPEN: Intentar abrir por Clave (ID) primero, luego por Nombre
-        # Esto soporta tanto los IDs de main.py como los Nombres de .env legacy
+        caught_exceptions = []
+        
         try:
-            # Asumimos que es un ID (lo más seguro para SaaS)
             self.sh = self.client.open_by_key(config.SHEET_NAME)
-            print(f"📂 Hoja Conectada por ID: {config.SHEET_NAME}")
-        except gspread.exceptions.APIError:
-            # Si falla (ej: es un título), intentamos por nombre
+        except Exception as e_id:
+            caught_exceptions.append(f"ID Fail: {e_id}")
             try:
                 self.sh = self.client.open(config.SHEET_NAME)
-                print(f"📂 Hoja Conectada por Nombre: {config.SHEET_NAME}")
-            except gspread.exceptions.SpreadsheetNotFound:
-                raise ValueError(f"❌ No se encontró la hoja: {config.SHEET_NAME}. Verifica IDs o Permisos.")
+            except Exception as e_name:
+                caught_exceptions.append(f"Name Fail: {e_name}")
+                raise ValueError(f"❌ No se pudo conectar a '{config.SHEET_NAME}'. Revisar acceso.")
 
     def get_worksheet(self, name: str, rows: int = 100, cols: int = 5) -> gspread.Worksheet:
-        """Obtiene una hoja o la crea si no existe."""
         try:
             return self.sh.worksheet(name)
         except gspread.exceptions.WorksheetNotFound:
-            # Inicialización de hojas nuevas con headers por defecto
             ws = self.sh.add_worksheet(name, rows, cols)
             if name == "Borrador_Finanzas":
                 ws.update(values=[["Pegar aquí datos (ej: 'META: Disney, 5000' o gastos normales)"]], range_name='A1')
@@ -44,16 +40,11 @@ class GoogleSheetClient:
         ws.append_rows(rows)
     
     def write_meta(self, meta_data: List[Any]) -> None:
-        # meta_data = [nombre, monto, fecha]
-        # Aseguramos que existe Dashboard antes de escribir
         try:
             ws = self.get_worksheet("Dashboard")
         except:
-             # Fallback si no existe (raro en este flujo)
             ws = self.sh.add_worksheet("Dashboard", 100, 30)
         
-        # Escribe en la memoria oculta Z1
-        # Convertimos a lista de listas para .update
         data_to_write = [[str(x)] for x in meta_data]
         ws.update(values=data_to_write, range_name='Z1')
 
@@ -66,7 +57,6 @@ class GoogleSheetClient:
         return ws.get_all_records()
 
     def get_meta_memory(self) -> List[List[str]]:
-        """Recupera la meta guardada en Z1:Z3"""
         try:
             ws = self.get_worksheet("Dashboard")
             return ws.get_values("Z1:Z3")
@@ -74,11 +64,9 @@ class GoogleSheetClient:
             return []
 
     def batch_update(self, requests: List[dict]) -> None:
-        """Wrapper para ejecutar batch updates en el Spreadsheet."""
         if not requests: return
         self.sh.batch_update({'requests': requests})
 
     @property
     def spreadsheet(self) -> gspread.Spreadsheet:
-        """Exponer el objeto Spreadsheet para operaciones avanzadas (add/del worksheet)."""
         return self.sh

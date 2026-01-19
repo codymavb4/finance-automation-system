@@ -10,15 +10,14 @@ from google.oauth2.service_account import Credentials
 @dataclass(frozen=True)
 class DashboardLayout:
     """Configuración Centralizada del Layout del Dashboard."""
-    # --- COORDENADAS (1-based para gspread, 0-based para API) ---
     
     # Header
     TITLE_CELL: str = "A1"
     
     # Métricas (KPIs)
-    METRICS_RANGE: str = "A3:D3" # Headers
-    METRICS_VALUES: str = "A4:D4" # Values
-    METRICS_BORDER_RANGE: Tuple[int, int, int, int] = (2, 4, 0, 4) # Index 0-based: RowStart, RowEnd, ColStart, ColEnd
+    METRICS_RANGE: str = "A3:D3"
+    METRICS_VALUES: str = "A4:D4"
+    METRICS_BORDER_RANGE: Tuple[int, int, int, int] = (2, 4, 0, 4)
     
     # Asesor
     ADVISOR_CELL: str = "A6"
@@ -32,7 +31,7 @@ class DashboardLayout:
     META_BORDER_IDX: Tuple[int, int, int, int] = (7, 9, 0, 5)
     
     # Tablas
-    TABLE_START_ROW_IDX: int = 10 # Fila 11 (0-based index)
+    TABLE_START_ROW_IDX: int = 10 
     
     TABLE_A_HEADER: str = "A11"
     TABLE_A_START: str = "A12"
@@ -57,17 +56,18 @@ class DashboardLayout:
     COLOR_GREY_DARK: dict = field(default_factory=lambda: {"red": 0.4, "green": 0.4, "blue": 0.4})
     COLOR_WHITE: dict = field(default_factory=lambda: {"red": 1, "green": 1, "blue": 1})
 
-class Config:
+class Settings:
     def __init__(self):
         load_dotenv()
         self.TIMEZONE = pytz.timezone('America/Argentina/Buenos_Aires')
         self.COUNTRY: str = os.getenv("COUNTRY", "AR")
         self.LAYOUT = DashboardLayout()
 
-        # --- 1. LÓGICA DE SELECCIÓN DE HOJA (Routing Estricto) ---
-        self.SHEET_NAME = None  # <--- EMPEZAMOS VACÍOS
+        # --- SELECCIÓN DE HOJA ---
+        self.SHEET_NAME = None  
+        self.CONFIG_SOURCE = "Settings"
 
-        # A) Detectar usuario (Normalizamos a minúsculas para evitar errores)
+        # A) Detectar usuario (Normalizamos a minúsculas)
         try:
             user_email = st.experimental_user.email
             if user_email:
@@ -75,38 +75,56 @@ class Config:
         except:
             user_email = None
 
-        # B) Buscar en la lista de clientes (Nube)
-        # Convertimos las claves de secrets a minúsculas por si acaso
-        if user_email:
+        # B) CLOUD MODE: Secrets
+        has_secrets = False
+        try:
             if "clients" in st.secrets:
+                has_secrets = True
+        except Exception:
+            pass
+
+        if has_secrets:
+            if user_email:
                 clients_dict = {k.lower(): v for k, v in st.secrets["clients"].items()}
                 
                 if user_email in clients_dict:
                     self.SHEET_NAME = clients_dict[user_email]
-                    print(f"✅ Acceso Cliente: {user_email} -> {self.SHEET_NAME}")
+                    self.CONFIG_SOURCE = f"Cloud Secret ({user_email})"
                 else:
-                    self.SHEET_NAME = None # DENEGAR EXPLICITAMENTE si no está en la lista
+                    self.SHEET_NAME = None 
+                    self.CONFIG_SOURCE = f"Cloud Block ({user_email})"
             else:
-                self.SHEET_NAME = None # DENEGAR si no hay configuración de clientes
+                self.SHEET_NAME = None 
+                self.CONFIG_SOURCE = "Cloud Block (No User)"
         
-        # C) Fallback SOLO si NO hay usuario detectado (Modo Local / Script)
-        # Si hay usuario pero no tiene hoja, NO entra aquí (seguridad)
+        # C) LOCAL MODE: .env
         elif os.path.exists(".env") and os.getenv("SHEET_NAME"):
             self.SHEET_NAME = os.getenv("SHEET_NAME")
-            print(f"🔧 Modo Local. Hoja: {self.SHEET_NAME}")
+            self.CONFIG_SOURCE = "Local .env"
+            
+        else:
+            self.SHEET_NAME = None
+            self.CONFIG_SOURCE = "None (Default)"
 
-        # --- 2. CARGA DE CREDENCIALES ---
+        # --- CARGA DE CREDENCIALES ---
         self.creds_dict = None
-        if "gcp_service_account" in st.secrets:
-            self.creds_dict = dict(st.secrets["gcp_service_account"])
-        elif os.getenv("GCP_SERVICE_ACCOUNT_JSON"):
+        self.GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+        
+        if os.getenv("GCP_SERVICE_ACCOUNT_JSON"):
             try:
                 self.creds_dict = json.loads(os.getenv("GCP_SERVICE_ACCOUNT_JSON"))
             except json.JSONDecodeError:
+                pass 
+
+        if not self.creds_dict:
+            try:
+                if "gcp_service_account" in st.secrets:
+                    self.creds_dict = dict(st.secrets["gcp_service_account"])
+            except Exception:
                 pass
 
         if not self.creds_dict:
-            raise ValueError("❌ Falta configuración de credenciales.")
+            raise ValueError("Falta configuración de credenciales (GCP_SERVICE_ACCOUNT_JSON).")
 
     def get_credentials(self) -> Credentials:
         # Ya tenemos el diccionario listo, no hace falta json.loads
@@ -117,7 +135,7 @@ class Config:
 
     @property
     def PRIORITY_KEYWORDS(self) -> Dict[str, str]:
-        # ... (Mantener diccionario exacto para no romper lógica de negocio)
+        # Palabras clave de alta prioridad (Fiscales, Deudas, Deducibles)
         return {
             # --- FISCAL Y DEDUCIBLES (Prioridad Alta) ---
             'monotributo': 'Impuestos - Monotributo',
@@ -156,7 +174,7 @@ class Config:
 
     @property
     def STANDARD_KEYWORDS(self) -> Dict[str, str]:
-        # ... (Mantener diccionario exacto)
+        # Palabras clave estándar
         return {
             # --- INGRESOS ---
             'sueldo': 'Ingresos',
@@ -247,23 +265,6 @@ class Config:
             'subte': 'Transporte',
             'colectivo': 'Transporte',
             'sube': 'Transporte',
-            'estacionamiento': 'Transporte',
-            'lavadero': 'Transporte',
-            'mecanico': 'Transporte',
-            # --- COMIDA Y SALIDAS ---
-            'rappi': 'Delivery',
-            'pedidosya': 'Delivery',
-            'delivery': 'Delivery',
-            'restaurant': 'Salidas',
-            'resto': 'Salidas',
-            'cena': 'Salidas',
-            'almuerzo': 'Salidas',
-            'hamburguesa': 'Salidas',
-            'mcdonalds': 'Salidas',
-            'sushi': 'Salidas',
-            'pizza': 'Salidas',
-            'cafe': 'Salidas',
-            'starbucks': 'Salidas',
             'estacionamiento': 'Transporte',
             'lavadero': 'Transporte',
             'mecanico': 'Transporte',
