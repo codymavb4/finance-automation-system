@@ -64,26 +64,34 @@ class Config:
         self.COUNTRY: str = os.getenv("COUNTRY", "AR")
         self.LAYOUT = DashboardLayout()
 
-        # --- 1. DETECCIÓN DE USUARIO (Multi-Cliente) ---
-        # Intentamos obtener el email del usuario logueado en Streamlit
+        # --- 1. LÓGICA DE SELECCIÓN DE HOJA (Routing Estricto) ---
+        self.SHEET_NAME = None  # <--- EMPEZAMOS VACÍOS
+
+        # A) Detectar usuario (Normalizamos a minúsculas para evitar errores)
         try:
-            # st.experimental_user devuelve un objeto con email si está logueado
             user_email = st.experimental_user.email
+            if user_email:
+                user_email = user_email.lower().strip() # Limpieza clave
         except:
             user_email = None
 
-        # --- 2. SELECCIÓN DE HOJA (Routing) ---
-        # Buscamos si el email tiene una hoja asignada en los Secrets
-        if user_email and "clients" in st.secrets and user_email in st.secrets["clients"]:
-            self.SHEET_NAME = st.secrets["clients"][user_email]
-            print(f"✅ Usuario detectado: {user_email}. Cargando hoja: {self.SHEET_NAME}")
-        else:
-            # FALLBACK: Si estamos en local (mi PC) o el email no está en la lista
-            # Usamos la hoja por defecto del .env o una fija
-            self.SHEET_NAME = os.getenv("SHEET_NAME", "Finance_Automation_Test")
-            print(f"⚠️ Usuario no identificado o Local. Usando hoja por defecto: {self.SHEET_NAME}")
+        # B) Buscar en la lista de clientes (Nube)
+        # Convertimos las claves de secrets a minúsculas por si acaso
+        if user_email and "clients" in st.secrets:
+            # Truco para buscar sin importar mayúsculas en el TOML
+            clients_dict = {k.lower(): v for k, v in st.secrets["clients"].items()}
+            
+            if user_email in clients_dict:
+                self.SHEET_NAME = clients_dict[user_email]
+                print(f"✅ Acceso Cliente: {user_email} -> {self.SHEET_NAME}")
 
-        # --- 3. CARGA DE CREDENCIALES (Híbrida) ---
+        # C) Fallback SOLO si estamos en local (Tu PC) y existe .env
+        # En la nube NO hay .env, así que esto se ignora
+        elif os.path.exists(".env") and os.getenv("SHEET_NAME"):
+            self.SHEET_NAME = os.getenv("SHEET_NAME")
+            print(f"🔧 Modo Local. Hoja: {self.SHEET_NAME}")
+
+        # --- 2. CARGA DE CREDENCIALES ---
         self.creds_dict = None
         if "gcp_service_account" in st.secrets:
             self.creds_dict = dict(st.secrets["gcp_service_account"])
@@ -94,7 +102,7 @@ class Config:
                 pass
 
         if not self.creds_dict:
-            raise ValueError("❌ Falta GCP_SERVICE_ACCOUNT_JSON en .env o en Secrets")
+            raise ValueError("❌ Falta configuración de credenciales.").
 
     def get_credentials(self) -> Credentials:
         # Ya tenemos el diccionario listo, no hace falta json.loads

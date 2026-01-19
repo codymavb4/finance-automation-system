@@ -5,11 +5,8 @@ import sys
 import os
 
 # --- INICIO DEL PARCHE OBLIGATORIO ---
-# 1. Obtenemos la ruta absoluta de donde está ESTE archivo
 current_dir = os.path.dirname(os.path.abspath(__file__))
-# 2. Subimos dos niveles (de ui -> src -> raiz)
 root_path = os.path.abspath(os.path.join(current_dir, "../../"))
-# 3. Insertamos la raíz al principio de la lista de búsqueda
 sys.path.insert(0, root_path)
 # --- FIN DEL PARCHE ---
 
@@ -24,6 +21,40 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed"
 )
+
+# ==============================================================================
+# 🟢 INICIO NUEVO CÓDIGO: BLOQUEO DE SEGURIDAD (PASO 2)
+# ==============================================================================
+
+# 1. Limpiamos caché al inicio para evitar que un cliente vea datos del anterior
+st.cache_data.clear()
+st.cache_resource.clear()
+
+# 2. Inicializamos la Configuración para ver quién es el usuario
+try:
+    config = Config()
+except Exception as e:
+    st.error(f"Error crítico de sistema: {e}")
+    st.stop()
+
+# 3. EL MURO: Si SHEET_NAME es None, detenemos todo.
+if config.SHEET_NAME is None:
+    # Intentamos obtener el email para el mensaje
+    try:
+        email_actual = st.experimental_user.email if st.experimental_user.email else "Usuario Desconocido"
+    except:
+        email_actual = "Usuario Externo"
+        
+    st.markdown(f"""
+    <div style="background-color: #f8d7da; color: #721c24; padding: 20px; border-radius: 10px; border: 1px solid #f5c6cb; text-align: center;">
+        <h2>🚫 ACCESO DENEGADO</h2>
+        <p>Hola <b>{email_actual}</b>, no tienes una hoja de cálculo asignada en este sistema.</p>
+        <hr style="border-top: 1px solid #f5c6cb;">
+        <p style="font-size: 0.9em;">Si eres cliente, por favor contacta al administrador para habilitar tu acceso.</p>
+    </div>
+    """, unsafe_allow_html=True)
+    
+    st.stop() # 🛑 AQUÍ MUERE EL CÓDIGO SI NO TIENE PERMISO
 
 # Estilos CSS Custom para compactar y tema oscuro
 st.markdown("""
@@ -53,12 +84,17 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # --- Carga de Datos ---
+# Le pasamos 'sheet_name' como argumento para que Streamlit sepa 
+# que si cambia el nombre de la hoja, debe recargar el caché.
 @st.cache_data(ttl=300)
-def load_data():
-    conf = Config()
+def load_data(sheet_name): 
+    # Usamos una nueva instancia pero forzamos el nombre correcto
+    conf = Config() 
+    # (El Config() leerá el environment, pero para asegurar caché único usamos el argumento)
+    
     client = GoogleSheetClient(conf)
     raw_data = client.get_historical_data()
-    meta_config = client.get_meta_memory() # Fetch meta from Z1:Z3
+    meta_config = client.get_meta_memory()
     return raw_data, meta_config
 
 # --- Main App ---
@@ -68,7 +104,10 @@ def main():
     
     with st.spinner("Sincronizando con Google Sheets..."):
         try:
-            raw_data, meta_config = load_data()
+            # CAMBIO CLAVE AQUÍ:
+            # Le pasamos la hoja que validamos en el paso de seguridad (config.SHEET_NAME)
+            raw_data, meta_config = load_data(config.SHEET_NAME)
+            
             if not raw_data:
                 st.error("No se pudieron cargar los datos.")
                 return
@@ -77,7 +116,7 @@ def main():
             analytics = FinancialAnalytics(raw_data, meta_config)
             
         except Exception as e:
-            st.error(f"Error crítico: {e}")
+            st.error(f"Error crítico cargando datos: {e}")
             return
 
     # 2. KPIs Principales
