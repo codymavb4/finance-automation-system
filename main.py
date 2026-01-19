@@ -1,6 +1,6 @@
 import os
 from src.app import FinanceApp
-from src.config import Config
+from src.settings import Settings
 
 # --- LISTA DE CLIENTES A AUTOMATIZAR ---
 # Aquí defines quiénes quieres que el robot procese cada noche.
@@ -29,7 +29,7 @@ def run_automation():
         
         try:
             # 1. Creamos una configuración vacía
-            conf = Config()
+            conf = Settings()
             
             # 2. 💉 INYECCIÓN MANUAL: Le decimos al robot qué hoja usar
             # Esto evita que el sistema busque un usuario de Streamlit

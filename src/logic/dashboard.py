@@ -2,10 +2,10 @@ import pandas as pd
 import gspread
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple, Union
-from src.config import Config
+from src.settings import Settings
 
 class DashboardBuilder:
-    def __init__(self, sheet_client: Any, config: Config):
+    def __init__(self, sheet_client: Any, config: Settings):
         self.client = sheet_client
         self.config = config
         self.layout = config.LAYOUT

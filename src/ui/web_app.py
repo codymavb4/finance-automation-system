@@ -10,7 +10,7 @@ root_path = os.path.abspath(os.path.join(current_dir, "../../"))
 sys.path.insert(0, root_path)
 # --- FIN DEL PARCHE ---
 
-from src.config import Config
+from src.settings import Settings
 from src.services.google_sheets import GoogleSheetClient
 from src.logic.analytics import FinancialAnalytics
 
@@ -34,13 +34,13 @@ st.set_page_config(
 
 # 2. Inicializamos la Configuración para ver quién es el usuario
 try:
-    config = Config()
+    settings = Settings()
 except Exception as e:
     st.error(f"Error crítico de sistema: {e}")
     st.stop()
 
 # 3. EL MURO: Si SHEET_NAME es None, detenemos todo.
-if config.SHEET_NAME is None:
+if settings.SHEET_NAME is None:
     # Intentamos obtener el email para el mensaje
     try:
         email_actual = st.experimental_user.email if st.experimental_user.email else "No Detectado"
@@ -49,7 +49,7 @@ if config.SHEET_NAME is None:
         
     st.markdown(f"""
     <div style="background-color: #f8d7da; color: #721c24; padding: 20px; border-radius: 10px; border: 1px solid #f5c6cb; text-align: center;">
-        <h2>� Acceso Seguro</h2>
+        <h2>🔐 Acceso Seguro</h2>
         <p>No pudimos detectar tu cuenta de Google automáticamente.</p>
         <p style="font-size: 0.9em;">Por motivos de seguridad y privacidad, ingresa tu email para validar tu identidad.</p>
     </div>
@@ -83,7 +83,7 @@ if config.SHEET_NAME is None:
     # Si ya tenemos sesión manual validada, la usamos
     if 'manual_sheet_id' in st.session_state:
         # Sobrescribimos la config para continuar
-        config.SHEET_NAME = st.session_state['manual_sheet_id']
+        settings.SHEET_NAME = st.session_state['manual_sheet_id']
         st.info(f"🔑 Sesión Temporal: {st.session_state['manual_user_email']}")
     else:
         st.stop() # 🛑 AQUÍ MUERE EL CÓDIGO SI NO TIENE PERMISO Y NO SE LOGUEÓ
@@ -100,17 +100,17 @@ with st.sidebar:
         
     st.write(f"**Usuario:** {debug_email}")
     
-    if config.SHEET_NAME:
+    if settings.SHEET_NAME:
         # Enmascarar ID
-        masked_id = config.SHEET_NAME[:5] + "..." + config.SHEET_NAME[-5:]
+        masked_id = settings.SHEET_NAME[:5] + "..." + settings.SHEET_NAME[-5:]
         st.write(f"**Hoja ID:** {masked_id}")
-        st.write(f"**Fuente:** {getattr(config, 'CONFIG_SOURCE', 'Unknown')}")
+        st.write(f"**Fuente:** {getattr(settings, 'CONFIG_SOURCE', 'Unknown')}")
         
-        if "Finance_Automation_Test" in config.SHEET_NAME:
+        if "Finance_Automation_Test" in settings.SHEET_NAME:
             st.error("⚠️ ESTÁS VIENDO DATOS DE PRUEBA")
     else:
         st.write("**Hoja ID:** N/A")
-        st.write(f"**Fuente:** {getattr(config, 'CONFIG_SOURCE', 'Unknown')}")
+        st.write(f"**Fuente:** {getattr(settings, 'CONFIG_SOURCE', 'Unknown')}")
         
     if st.button("🗑️ Borrar Caché Local"):
         st.cache_data.clear()
@@ -150,8 +150,8 @@ st.markdown("""
 # EL CAMBIO CLAVE: Agregamos el argumento 'sheet_name'
 @st.cache_data(ttl=300, show_spinner=False)
 def load_data(sheet_name): 
-    # 1. Creamos la config base
-    conf = Config()
+    # 1. Creamos la config base (Ahora Settings)
+    conf = Settings()
     
     # 2. 🚨 FORZAMOS EL CAMBIO: Sobrescribimos el nombre de la hoja en la config
     # con el nombre específico que recibimos de argumento.
@@ -175,8 +175,8 @@ def main():
     with st.spinner("Sincronizando con Google Sheets..."):
         try:
             # CAMBIO CLAVE AQUÍ:
-            # Le pasamos la hoja que validamos en el paso de seguridad (config.SHEET_NAME)
-            raw_data, meta_config = load_data(config.SHEET_NAME)
+            # Le pasamos la hoja que validamos en el paso de seguridad (settings.SHEET_NAME)
+            raw_data, meta_config = load_data(settings.SHEET_NAME)
             
             if not raw_data:
                 st.error("No se pudieron cargar los datos.")

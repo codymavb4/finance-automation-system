@@ -57,16 +57,16 @@ class DashboardLayout:
     COLOR_GREY_DARK: dict = field(default_factory=lambda: {"red": 0.4, "green": 0.4, "blue": 0.4})
     COLOR_WHITE: dict = field(default_factory=lambda: {"red": 1, "green": 1, "blue": 1})
 
-class Config:
+class Settings: # Renamed from Config
     def __init__(self):
         load_dotenv()
         self.TIMEZONE = pytz.timezone('America/Argentina/Buenos_Aires')
         self.COUNTRY: str = os.getenv("COUNTRY", "AR")
         self.LAYOUT = DashboardLayout()
 
-        # --- 1. LÓGICA DE SELECCIÓN DE HOJA (Routing Estricto v2) ---
+        # --- 1. LÓGICA DE SELECCIÓN DE HOJA (Routing Estricto v3 - Settings) ---
         self.SHEET_NAME = None  
-        self.CONFIG_SOURCE = "Init (Fresh)" # Default para verificar recarga
+        self.CONFIG_SOURCE = "Settings (New Module)" # Induplicable
 
         # A) Detectar usuario (Normalizamos a minúsculas)
         try:

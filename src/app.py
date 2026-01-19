@@ -1,4 +1,4 @@
-from src.config import Config
+from src.settings import Settings
 from src.services.google_sheets import GoogleSheetClient
 from src.logic.processor import TransactionProcessor
 # from src.logic.dashboard import DashboardBuilder
@@ -11,7 +11,7 @@ class FinanceApp:
             self.config = custom_config
         else:
             # Caso Web App / Default: Creamos una nueva (leerá .env o secrets)
-            self.config = Config()
+            self.config = Settings()
 
     def run(self) -> None:
         print("🚀 Iniciando Sistema V3.6 (Arquitectura Sólida)...")
