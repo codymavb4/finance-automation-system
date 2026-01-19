@@ -191,6 +191,8 @@ def load_data(sheet_name):
 
 import base64
 
+# --- Main App ---
+def main():
     # 0. Sidebar & Branding (Helpers Globales Ahora)
     
     # 1. Header y Datos
