@@ -6,17 +6,14 @@ import os
 import base64
 from datetime import datetime
 
-# --- INICIO DEL PARCHE OBLIGATORIO ---
 current_dir = os.path.dirname(os.path.abspath(__file__))
 root_path = os.path.abspath(os.path.join(current_dir, "../../"))
 sys.path.insert(0, root_path)
-# --- FIN DEL PARCHE ---
 
 from src.settings import Settings
 from src.services.google_sheets import GoogleSheetClient
 from src.logic.analytics import FinancialAnalytics
 
-# --- Configuración Visual ---
 st.set_page_config(
     page_title="EconoTotal App",
     page_icon="📊",
@@ -24,11 +21,6 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# ==============================================================================
-# 🟢 INICIO NUEVO CÓDIGO: BLOQUEO DE SEGURIDAD (PASO 2)
-# ==============================================================================
-
-# --- Helpers Visuales (Globales) ---
 def get_img_as_base64(file_path):
     with open(file_path, "rb") as f:
         data = f.read()
@@ -50,7 +42,7 @@ def render_header():
     return f"""
         <div style="margin-bottom: 20px;">
             <h1 style="margin: 0; font-size: 3rem; line-height: 1;">EconoTotal</h1>
-             <p style="margin: 0; color: #888; font-size: 1.1rem; font-weight: 500;">Dashboard Financiero {datetime.now().year}</p>
+            <p style="margin: 0; color: #888; font-size: 1.1rem; font-weight: 500;">Dashboard Financiero {datetime.now().year}</p>
         </div>
     """
 
@@ -62,20 +54,11 @@ def render_footer():
     </div>
     """
 
-# 1. Limpiamos caché al inicio para evitar que un cliente vea datos del anterior
-# ELIMINADO: Esto borraba el caché de TODOS los usuarios concurrentes. 
-# Ahora usamos load_data(sheet_name) que separa cachés por ID.
-# st.cache_data.clear() 
-# st.cache_resource.clear()
-
-# 2. Inicializamos la Configuración para ver quién es el usuario
 try:
     settings = Settings()
     
-    # 2.1 RECUPERACIÓN DE SESIÓN (Prioritario antes de mostrar login)
     if 'manual_sheet_id' in st.session_state:
         settings.SHEET_NAME = st.session_state['manual_sheet_id']
-        # Mensaje discreto de restauración
         if 'login_success_shown' not in st.session_state:
             st.toast(f"🔓 Sesión Activa: {st.session_state['manual_user_email']}", icon="✅")
             st.session_state['login_success_shown'] = True
@@ -84,13 +67,10 @@ except Exception as e:
     st.error(f"Error crítico de sistema: {e}")
     st.stop()
 
-# 3. EL MURO: SOLO mostramos Login si tras recuperar sesión sigue siendo None
 if settings.SHEET_NAME is None:
-    # --- UI LOGIN ---
     st.markdown(render_header(), unsafe_allow_html=True)
     st.markdown("---")
     
-    # Mensaje de Alerta (Versión Compacta)
     st.markdown(f"""
     <div style="background-color: #2b0c0e; color: #e6a5ac; padding: 15px; border-radius: 8px; border: 1px solid #5c1e23; margin-bottom: 20px; font-size: 0.9rem; display: flex; align-items: center;">
         <span style="font-size: 1.5rem; margin-right: 15px;">🔒</span>
@@ -101,14 +81,13 @@ if settings.SHEET_NAME is None:
     </div>
     """, unsafe_allow_html=True)
 
-    # LOGIN MANUAL DE EMERGENCIA
     with st.form("auth_form"):
         col_log1, col_log2 = st.columns([2, 1])
         with col_log1:
             email_input = st.text_input("Ingresa tu Email Registrado:", placeholder="ejemplo@gmail.com")
         
         with col_log2:
-            st.write("") # Spacer
+            st.write("") 
             st.write("") 
             submitted = st.form_submit_button("🔓 Validar Identidad")
         
@@ -116,16 +95,13 @@ if settings.SHEET_NAME is None:
             if email_input:
                 email_key = email_input.strip().lower()
                 
-                # Validación Directa contra Secrets
                 if "clients" in st.secrets:
                     clients_dict = {k.lower(): v for k, v in st.secrets["clients"].items()}
                     
                     if email_key in clients_dict:
-                        # ÉXITO: Guardamos en Session State
                         sheet_id_manual = clients_dict[email_key]
                         st.session_state['manual_sheet_id'] = sheet_id_manual
                         st.session_state['manual_user_email'] = email_key
-                        # No mostramos success aquí, hacemos rerun y el toast de arriba saldrá
                         st.rerun()
                     else:
                         st.error("❌ Email no autorizado. Contacta a soporte.")
@@ -135,17 +111,10 @@ if settings.SHEET_NAME is None:
                 st.warning("⚠️ Por favor ingresa un email.")
     
     st.markdown(render_footer(), unsafe_allow_html=True)
-    
-    # Si llegamos aquí y sigue siendo None, paramos
     st.stop()
-# ---------------------------------------------------------
-# 🎨 ESTILOS Y DASHBOARD
-# ---------------------------------------------------------
 
-# Estilos CSS Custom para compactar y tema oscuro
 st.markdown("""
 <style>
-    /* Metric Cards Styling for Dark Theme */
     div[data-testid="stMetric"] {
         background-color: #262730;
         border: 1px solid #3d3d3d;
@@ -153,7 +122,6 @@ st.markdown("""
         border-radius: 10px;
         box-shadow: 2px 2px 5px rgba(0,0,0,0.3);
     }
-    /* Estilo para mensaje de éxito custom */
     .success-box {
         background-color: #d4edda;
         color: #155724;
@@ -169,54 +137,36 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# --- Carga de Datos ---
-# EL CAMBIO CLAVE: Agregamos el argumento 'sheet_name'
 @st.cache_data(ttl=300, show_spinner=False)
 def load_data(sheet_name): 
-    # 1. Creamos la config base (Ahora Settings)
     conf = Settings()
-    
-    # 2. 🚨 FORZAMOS EL CAMBIO: Sobrescribimos el nombre de la hoja en la config
-    # con el nombre específico que recibimos de argumento.
-    # Esto asegura que el cliente de Google Sheets apunte a la hoja correcta.
     conf.SHEET_NAME = sheet_name 
     
-    # 3. Iniciamos el cliente con esa config específica
     client = GoogleSheetClient(conf)
     
-    # 4. Descargamos
     raw_data = client.get_historical_data()
     meta_config = client.get_meta_memory()
     
     return raw_data, meta_config
 
-
-# --- Main App ---
 def main():
-    # 0. Sidebar & Branding (Helpers Globales Ahora)
-    
-    # 1. Header y Datos
     st.markdown(render_header(), unsafe_allow_html=True)
     st.markdown("---")
 
     with st.spinner("Sincronizando con Google Sheets..."):
         try:
-            # CAMBIO CLAVE AQUÍ:
-            # Le pasamos la hoja que validamos en el paso de seguridad (settings.SHEET_NAME)
             raw_data, meta_config = load_data(settings.SHEET_NAME)
             
             if not raw_data:
                 st.error("No se pudieron cargar los datos.")
                 return
             
-            # Pass meta_config to Analytics
             analytics = FinancialAnalytics(raw_data, meta_config)
             
         except Exception as e:
             st.error(f"Error crítico cargando datos: {e}")
             return
 
-    # 2. KPIs Principales
     metrics = analytics.calculate_basic_metrics()
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Ingresos", f"${metrics['ingresos']:,.0f}")
@@ -226,11 +176,9 @@ def main():
 
     st.markdown("---")
 
-    # 3. Diagnóstico (Health & Meta)
     c_diag1, c_diag2 = st.columns([1, 2])
     
     with c_diag1:
-        # Semáforo de Salud
         health_pct, status, msg = analytics.calculate_health_kpi(
             metrics['ingresos'], 
             metrics['ahorro'], 
@@ -242,17 +190,14 @@ def main():
             st.warning(msg)
 
     with c_diag2:
-        # Meta 2026
         capital_actual = metrics['ahorro'] + metrics['balance'] 
         meta_data = analytics.calculate_meta_status(capital_actual)
 
-        # Lógica de Visualización Condicional
         progreso = meta_data['progreso_pct']
         nombre_meta = meta_data['nombre']
         target = meta_data['meta_objetivo']
         
         if progreso >= 1.0 and target > 1:
-            # Estado: OBJETIVO LOGRADO
             st.markdown(f"""
             <div style="background-color: #d1e7dd; color: #0f5132; padding: 10px; border-radius: 5px; border: 1px solid #badbcc;">
                 <h4 style="margin:0;">🎯 META: {nombre_meta} | ${capital_actual:,.0f} / ${target:,.0f} | Progreso: {progreso*100:.1f}%</h4>
@@ -263,11 +208,9 @@ def main():
             """, unsafe_allow_html=True)
             
         elif target <= 1:
-            # Estado: SIN META
             st.info("🎯 **Meta no configurada.** Puedes definir una en la hoja 'Borrador_Finanzas' (ej: 'META: Auto, 5000, 20-12-2026').")
             
         else:
-            # Estado: EN PROGRESO
             st.progress(progreso, text=f"🎯 Meta: {nombre_meta} | ${capital_actual:,.0f} / ${target:,.0f}")
             
             m1, m2, m3 = st.columns(3)
@@ -277,7 +220,6 @@ def main():
 
     st.markdown("---")
 
-    # 4. Pestañas de Contenido
     tab1, tab2, tab3 = st.tabs(["📊 Análisis Visual", "📋 Tablas de Control", "📝 Historial Transacciones"])
 
     with tab1:
@@ -340,7 +282,6 @@ def main():
             }
         )
 
-    # Footer (Usando Helper Global)
     st.markdown(render_footer(), unsafe_allow_html=True)
 
 if __name__ == "__main__":

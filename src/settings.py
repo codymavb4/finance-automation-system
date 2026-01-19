@@ -10,15 +10,14 @@ from google.oauth2.service_account import Credentials
 @dataclass(frozen=True)
 class DashboardLayout:
     """Configuración Centralizada del Layout del Dashboard."""
-    # --- COORDENADAS (1-based para gspread, 0-based para API) ---
     
     # Header
     TITLE_CELL: str = "A1"
     
     # Métricas (KPIs)
-    METRICS_RANGE: str = "A3:D3" # Headers
-    METRICS_VALUES: str = "A4:D4" # Values
-    METRICS_BORDER_RANGE: Tuple[int, int, int, int] = (2, 4, 0, 4) # Index 0-based: RowStart, RowEnd, ColStart, ColEnd
+    METRICS_RANGE: str = "A3:D3"
+    METRICS_VALUES: str = "A4:D4"
+    METRICS_BORDER_RANGE: Tuple[int, int, int, int] = (2, 4, 0, 4)
     
     # Asesor
     ADVISOR_CELL: str = "A6"
@@ -32,7 +31,7 @@ class DashboardLayout:
     META_BORDER_IDX: Tuple[int, int, int, int] = (7, 9, 0, 5)
     
     # Tablas
-    TABLE_START_ROW_IDX: int = 10 # Fila 11 (0-based index)
+    TABLE_START_ROW_IDX: int = 10 
     
     TABLE_A_HEADER: str = "A11"
     TABLE_A_START: str = "A12"
@@ -57,16 +56,16 @@ class DashboardLayout:
     COLOR_GREY_DARK: dict = field(default_factory=lambda: {"red": 0.4, "green": 0.4, "blue": 0.4})
     COLOR_WHITE: dict = field(default_factory=lambda: {"red": 1, "green": 1, "blue": 1})
 
-class Settings: # Renamed from Config
+class Settings:
     def __init__(self):
         load_dotenv()
         self.TIMEZONE = pytz.timezone('America/Argentina/Buenos_Aires')
         self.COUNTRY: str = os.getenv("COUNTRY", "AR")
         self.LAYOUT = DashboardLayout()
 
-        # --- 1. LÓGICA DE SELECCIÓN DE HOJA (Routing Estricto v3 - Settings) ---
+        # --- SELECCIÓN DE HOJA ---
         self.SHEET_NAME = None  
-        self.CONFIG_SOURCE = "Settings (New Module)" # Induplicable
+        self.CONFIG_SOURCE = "Settings"
 
         # A) Detectar usuario (Normalizamos a minúsculas)
         try:
@@ -76,14 +75,13 @@ class Settings: # Renamed from Config
         except:
             user_email = None
 
-        # B) CLOUD MODE: Si existen secretos de clientes, USARLOS EXCLUSIVAMENTE
-        # Validamos acceso a secrets para evitar crashes en Headless/GitHub Actions
+        # B) CLOUD MODE: Secrets
         has_secrets = False
         try:
             if "clients" in st.secrets:
                 has_secrets = True
         except Exception:
-            pass # No secrets file, running in headless mode
+            pass
 
         if has_secrets:
             if user_email:
@@ -92,55 +90,41 @@ class Settings: # Renamed from Config
                 if user_email in clients_dict:
                     self.SHEET_NAME = clients_dict[user_email]
                     self.CONFIG_SOURCE = f"Cloud Secret ({user_email})"
-                    print(f">>> Acceso Cliente: {user_email} -> {self.SHEET_NAME}")
                 else:
-                    # Usuario detectado pero MALA SUERTE (No autorizado) -> BLOQUEO
-                    print(f"!!! Acceso Denegado: {user_email} no está en lista.")
                     self.SHEET_NAME = None 
                     self.CONFIG_SOURCE = f"Cloud Block ({user_email})"
             else:
-                # No hay usuario detectado en Cloud -> BLOQUEO TOTAL
-                # Ignoramos cualquier .env local que se haya subido por error
                 self.SHEET_NAME = None 
                 self.CONFIG_SOURCE = "Cloud Block (No User)"
         
-        # C) LOCAL MODE: Fallback a .env SOLO si NO estamos en Cloud
-        # Para saber si estamos en cloud, confiamos en la ausencia de st.secrets['clients']
+        # C) LOCAL MODE: .env
         elif os.path.exists(".env") and os.getenv("SHEET_NAME"):
             self.SHEET_NAME = os.getenv("SHEET_NAME")
             self.CONFIG_SOURCE = "Local .env"
-            print(f"--- Modo Local. Hoja: {self.SHEET_NAME}")
             
         else:
-            # Ni Cloud ni Local -> Nada.
             self.SHEET_NAME = None
             self.CONFIG_SOURCE = "None (Default)"
 
-        # --- 2. CARGA DE CREDENCIALES ---
+        # --- CARGA DE CREDENCIALES ---
         self.creds_dict = None
-        self.GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY") # Nueva Key para LLM
+        self.GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
         
-        # Intentamos obtener credenciales de ENV VAR (GitHub Actions / Docker) primero
         if os.getenv("GCP_SERVICE_ACCOUNT_JSON"):
             try:
                 self.creds_dict = json.loads(os.getenv("GCP_SERVICE_ACCOUNT_JSON"))
-                print(">>> Usando credenciales de entorno (ENV).")
             except json.JSONDecodeError:
-                print("!!! Error decodificando GCP_SERVICE_ACCOUNT_JSON del entorno.")
+                pass 
 
-        # Si no hay ENV, intentamos Streamlit Secrets (Cloud / Local)
         if not self.creds_dict:
             try:
-                # Acceder a st.secrets lanzará error si no existe secrets.toml
                 if "gcp_service_account" in st.secrets:
                     self.creds_dict = dict(st.secrets["gcp_service_account"])
-                    print(">>> Usando credenciales de Streamlit Secrets.")
             except Exception:
-                # Silenciosamente ignoramos el error de secrets para permitir funcionamiento headless
                 pass
 
         if not self.creds_dict:
-            raise ValueError("❌ Falta configuración de credenciales. Asegúrate de tener GCP_SERVICE_ACCOUNT_JSON en las variables de entorno o secrets.toml")
+            raise ValueError("Falta configuración de credenciales (GCP_SERVICE_ACCOUNT_JSON).")
 
     def get_credentials(self) -> Credentials:
         # Ya tenemos el diccionario listo, no hace falta json.loads

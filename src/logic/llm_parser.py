@@ -10,52 +10,58 @@ class LLMTransactionParser:
         self.api_key = config.GOOGLE_API_KEY
         
         if not self.api_key:
-            print("⚠️ ADVERTENCIA: No se encontró GOOGLE_API_KEY. El modo LLM estará desactivado.")
             return
 
         genai.configure(api_key=self.api_key)
-        
-        # Usamos el modelo Flash por velocidad y eficiencia
         self.model = genai.GenerativeModel('gemini-flash-latest') 
 
     def parse_batch(self, raw_rows: List[str]) -> List[Dict[str, Any]]:
-        """
-        Envía un lote de textos al LLM y devuelve una lista de diccionarios parseados.
-        """
-        if not self.api_key:
+        if not self.api_key or not raw_rows:
             return []
 
-        if not raw_rows:
-            return []
-
-        # Construcción del Prompt con Contexto Rico
         categories_context = self._get_categories_string()
         
+         # Prompt Engineering Avanzado
         prompt = f"""
-        Eres un Experto Contador Argentino con especialidad en categorización de gastos personales.
-        Tu misión es analizar una lista de transacciones informales (jerga argentina) y convertirlas a JSON estructurado.
+        Rol: Eres un Contador Público Argentino Senior experto en categorización de gastos y finanzas personales.
+        Tu trabajo es interpretar un listado de movimientos financieros informales (escritos en jerga argentina o natural) y estructurarlos en formato JSON estricto.
 
-        ### REGLAS DE ORO:
-        1. **Monto:** Extrae el valor monetario principal. 
-           - Si dice "20 USD a 30000", el monto es 30000 (el total en pesos/moneda local).
-           - Si dice "15k", significa 15000. 
-           - Ignora números que sean cantidades de items (ej: "2 hamburguesas 5000" -> Monto 5000).
-        2. **Categoría:** Usa ESTRICTAMENTE una de las siguientes categorías basándote en el contexto:
-           {categories_context}
-           - Si no encaja en ninguna, usa "Varios".
-        3. **Tipo:** "Ingreso" (si recibo plata) o "Gasto" (si pago).
-        4. **Descripción:** Limpia el texto original para que sea breve y profesional (Title Case).
+        ### TUS HERRAMIENTAS - CATEGORÍAS VÁLIDAS:
+        Debes clasificar CADA movimiento en la categoría que MEJOR encaje conceptualmente de la siguiente lista.
+        Usa tu razonamiento semántico (ej: "Burguer King" -> Comida rápida -> "Salidas" o "Delivery").
+        
+        LISTA DE CATEGORÍAS AUTORIZADAS:
+        [{categories_context}]
 
-        ### INPUT (Lista de transacciones):
+        ### REGLAS DE INTERPRETACIÓN (ARGENTINA):
+        1. **Monto y Moneda:**
+           - Prioriza siempre el MONTO TOTAL del gasto.
+           - "15k" o "15 lucas" = 15000.
+           - "1 palo" = 1000000.
+           - "5 gambas" = 500.
+           - Si dice "20 USD a 980", el gasto real es en pesos (20 * 980), calcula el total.
+        
+        2. **Categorización Inteligente (Prioridad Máxima):**
+           - NO uses "Varios" a menos que sea realmente imposible de clasificar.
+           - Si es un supermercado (Coto, Dia, Jumbo, Chino) -> "Supermercado".
+           - Si es una billetera virtual o banco (MercadoPago, Brubank) sin más contexto -> "Transferencias/Ahorro" o "Ingresos" según el signo, pero busca contexto primero.
+           - Marcas conocidas: Analiza qué venden (Adidas -> Ropa, Shell -> Transporte/Combustible).
+
+        3. **Formato de Salida:**
+           - "descripcion": Texto limpio, breve, Title Case. Elimina montos y palabras funcionales del texto original.
+           - "monto": Número flotante positivo (el signo lo decide el procesador, dame siempre el valor absoluto).
+           - "categoria": Exactamente una de la lista provista.
+           - "tipo": "Ingreso" o "Gasto".
+
+        ### INPUT (Raw Data):
         {json.dumps(raw_rows, indent=2)}
 
-        ### OUTPUT ESPERADO:
-        Responde SOLAMENTE con una lista de objetos JSON válida, sin markdown extra.
-        Formato: [{{ "original": "...", "descripcion": "...", "monto": 123.00, "categoria": "...", "tipo": "..." }}]
+        ### OUTPUT (JSON ONLY):
+        Devuelve puramente un Array de Objetos JSON. Sin markdown, sin explicaciones.
+        Ejemplo: [{{ "descripcion": "Coto Compra Semanal", "monto": 45000.50, "categoria": "Supermercado", "tipo": "Gasto" }}]
         """
 
         try:
-            # Generación
             response = self.model.generate_content(
                 prompt,
                 generation_config=genai.GenerationConfig(
@@ -63,22 +69,14 @@ class LLMTransactionParser:
                 )
             )
             
-            # Parsing de respuesta
             parsed_data = json.loads(response.text)
-            
-            # Validación básica
-            if isinstance(parsed_data, list):
-                return parsed_data
-            else:
-                return []
+            return parsed_data if isinstance(parsed_data, list) else []
                 
         except Exception as e:
-            print(f"(!) Error consultando a Gemini: {e}")
+            print(f"(!) Error API Gemini: {e}")
             return []
 
     def _get_categories_string(self) -> str:
-        """Genera un listado de categorías únicas basado en la config del usuario."""
-        # Unificamos categorías de estándar y prioridad
         all_cats = set(self.config.PRIORITY_KEYWORDS.values())
         all_cats.update(self.config.STANDARD_KEYWORDS.values())
         return ", ".join(sorted(list(all_cats)))
