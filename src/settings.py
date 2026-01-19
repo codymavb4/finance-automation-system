@@ -77,17 +77,25 @@ class Settings: # Renamed from Config
             user_email = None
 
         # B) CLOUD MODE: Si existen secretos de clientes, USARLOS EXCLUSIVAMENTE
-        if "clients" in st.secrets:
+        # Validamos acceso a secrets para evitar crashes en Headless/GitHub Actions
+        has_secrets = False
+        try:
+            if "clients" in st.secrets:
+                has_secrets = True
+        except Exception:
+            pass # No secrets file, running in headless mode
+
+        if has_secrets:
             if user_email:
                 clients_dict = {k.lower(): v for k, v in st.secrets["clients"].items()}
                 
                 if user_email in clients_dict:
                     self.SHEET_NAME = clients_dict[user_email]
                     self.CONFIG_SOURCE = f"Cloud Secret ({user_email})"
-                    print(f"✅ Acceso Cliente: {user_email} -> {self.SHEET_NAME}")
+                    print(f">>> Acceso Cliente: {user_email} -> {self.SHEET_NAME}")
                 else:
                     # Usuario detectado pero MALA SUERTE (No autorizado) -> BLOQUEO
-                    print(f"⛔ Acceso Denegado: {user_email} no está en lista.")
+                    print(f"!!! Acceso Denegado: {user_email} no está en lista.")
                     self.SHEET_NAME = None 
                     self.CONFIG_SOURCE = f"Cloud Block ({user_email})"
             else:
@@ -101,7 +109,7 @@ class Settings: # Renamed from Config
         elif os.path.exists(".env") and os.getenv("SHEET_NAME"):
             self.SHEET_NAME = os.getenv("SHEET_NAME")
             self.CONFIG_SOURCE = "Local .env"
-            print(f"🔧 Modo Local. Hoja: {self.SHEET_NAME}")
+            print(f"--- Modo Local. Hoja: {self.SHEET_NAME}")
             
         else:
             # Ni Cloud ni Local -> Nada.
@@ -115,9 +123,9 @@ class Settings: # Renamed from Config
         if os.getenv("GCP_SERVICE_ACCOUNT_JSON"):
             try:
                 self.creds_dict = json.loads(os.getenv("GCP_SERVICE_ACCOUNT_JSON"))
-                print("🔑 Usando credenciales de entorno (ENV).")
+                print(">>> Usando credenciales de entorno (ENV).")
             except json.JSONDecodeError:
-                print("❌ Error decodificando GCP_SERVICE_ACCOUNT_JSON del entorno.")
+                print("!!! Error decodificando GCP_SERVICE_ACCOUNT_JSON del entorno.")
 
         # Si no hay ENV, intentamos Streamlit Secrets (Cloud / Local)
         if not self.creds_dict:
@@ -125,7 +133,7 @@ class Settings: # Renamed from Config
                 # Acceder a st.secrets lanzará error si no existe secrets.toml
                 if "gcp_service_account" in st.secrets:
                     self.creds_dict = dict(st.secrets["gcp_service_account"])
-                    print("🔑 Usando credenciales de Streamlit Secrets.")
+                    print(">>> Usando credenciales de Streamlit Secrets.")
             except Exception:
                 # Silenciosamente ignoramos el error de secrets para permitir funcionamiento headless
                 pass
