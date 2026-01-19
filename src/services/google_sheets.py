@@ -1,4 +1,5 @@
 import gspread
+from gspread.exceptions import APIError, SpreadsheetNotFound
 from datetime import datetime
 from typing import List, Any, Optional
 
@@ -6,8 +7,20 @@ class GoogleSheetClient:
     def __init__(self, config):
         self.config = config
         self.client = gspread.authorize(config.get_credentials())
-        self.sh = self.client.open(config.SHEET_NAME)
-        print(f"📂 Hoja Conectada: {config.SHEET_NAME}")
+        
+        # 🟢 SMART OPEN: Intentar abrir por Clave (ID) primero, luego por Nombre
+        # Esto soporta tanto los IDs de main.py como los Nombres de .env legacy
+        try:
+            # Asumimos que es un ID (lo más seguro para SaaS)
+            self.sh = self.client.open_by_key(config.SHEET_NAME)
+            print(f"📂 Hoja Conectada por ID: {config.SHEET_NAME}")
+        except gspread.exceptions.APIError:
+            # Si falla (ej: es un título), intentamos por nombre
+            try:
+                self.sh = self.client.open(config.SHEET_NAME)
+                print(f"📂 Hoja Conectada por Nombre: {config.SHEET_NAME}")
+            except gspread.exceptions.SpreadsheetNotFound:
+                raise ValueError(f"❌ No se encontró la hoja: {config.SHEET_NAME}. Verifica IDs o Permisos.")
 
     def get_worksheet(self, name: str, rows: int = 100, cols: int = 5) -> gspread.Worksheet:
         """Obtiene una hoja o la crea si no existe."""

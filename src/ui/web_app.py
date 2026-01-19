@@ -84,17 +84,24 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # --- Carga de Datos ---
-# Le pasamos 'sheet_name' como argumento para que Streamlit sepa 
-# que si cambia el nombre de la hoja, debe recargar el caché.
-@st.cache_data(ttl=300)
+# EL CAMBIO CLAVE: Agregamos el argumento 'sheet_name'
+@st.cache_data(ttl=300, show_spinner=False)
 def load_data(sheet_name): 
-    # Usamos una nueva instancia pero forzamos el nombre correcto
-    conf = Config() 
-    # (El Config() leerá el environment, pero para asegurar caché único usamos el argumento)
+    # 1. Creamos la config base
+    conf = Config()
     
+    # 2. 🚨 FORZAMOS EL CAMBIO: Sobrescribimos el nombre de la hoja en la config
+    # con el nombre específico que recibimos de argumento.
+    # Esto asegura que el cliente de Google Sheets apunte a la hoja correcta.
+    conf.SHEET_NAME = sheet_name 
+    
+    # 3. Iniciamos el cliente con esa config específica
     client = GoogleSheetClient(conf)
+    
+    # 4. Descargamos
     raw_data = client.get_historical_data()
     meta_config = client.get_meta_memory()
+    
     return raw_data, meta_config
 
 # --- Main App ---

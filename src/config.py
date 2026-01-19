@@ -71,22 +71,26 @@ class Config:
         try:
             user_email = st.experimental_user.email
             if user_email:
-                user_email = user_email.lower().strip() # Limpieza clave
+                user_email = user_email.lower().strip() 
         except:
             user_email = None
 
         # B) Buscar en la lista de clientes (Nube)
         # Convertimos las claves de secrets a minúsculas por si acaso
-        if user_email and "clients" in st.secrets:
-            # Truco para buscar sin importar mayúsculas en el TOML
-            clients_dict = {k.lower(): v for k, v in st.secrets["clients"].items()}
-            
-            if user_email in clients_dict:
-                self.SHEET_NAME = clients_dict[user_email]
-                print(f"✅ Acceso Cliente: {user_email} -> {self.SHEET_NAME}")
-
-        # C) Fallback SOLO si estamos en local (Tu PC) y existe .env
-        # En la nube NO hay .env, así que esto se ignora
+        if user_email:
+            if "clients" in st.secrets:
+                clients_dict = {k.lower(): v for k, v in st.secrets["clients"].items()}
+                
+                if user_email in clients_dict:
+                    self.SHEET_NAME = clients_dict[user_email]
+                    print(f"✅ Acceso Cliente: {user_email} -> {self.SHEET_NAME}")
+                else:
+                    self.SHEET_NAME = None # DENEGAR EXPLICITAMENTE si no está en la lista
+            else:
+                self.SHEET_NAME = None # DENEGAR si no hay configuración de clientes
+        
+        # C) Fallback SOLO si NO hay usuario detectado (Modo Local / Script)
+        # Si hay usuario pero no tiene hoja, NO entra aquí (seguridad)
         elif os.path.exists(".env") and os.getenv("SHEET_NAME"):
             self.SHEET_NAME = os.getenv("SHEET_NAME")
             print(f"🔧 Modo Local. Hoja: {self.SHEET_NAME}")
@@ -102,7 +106,7 @@ class Config:
                 pass
 
         if not self.creds_dict:
-            raise ValueError("❌ Falta configuración de credenciales.").
+            raise ValueError("❌ Falta configuración de credenciales.")
 
     def get_credentials(self) -> Credentials:
         # Ya tenemos el diccionario listo, no hace falta json.loads
@@ -190,8 +194,13 @@ class Config:
             'expensas': 'Vivienda',
             'limpieza': 'Vivienda',
             'luz': 'Servicios',
+            'edesur': 'Servicios',
+            'edenor': 'Servicios',
             'gas': 'Servicios',
+            'metrogas': 'Servicios',
+            'naturgy': 'Servicios',
             'agua': 'Servicios',
+            'aysa': 'Servicios',
             'internet': 'Servicios',
             'fibra': 'Servicios',
             'telefono': 'Servicios',
