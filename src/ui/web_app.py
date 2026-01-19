@@ -27,6 +27,40 @@ st.set_page_config(
 # 🟢 INICIO NUEVO CÓDIGO: BLOQUEO DE SEGURIDAD (PASO 2)
 # ==============================================================================
 
+# --- Helpers Visuales (Globales) ---
+def get_img_as_base64(file_path):
+    with open(file_path, "rb") as f:
+        data = f.read()
+    return base64.b64encode(data).decode()
+
+def render_header():
+    logo_path = os.path.join(root_path, "src", "assets", "logo_v2.jpg")
+    if os.path.exists(logo_path):
+        img_b64 = get_img_as_base64(logo_path)
+        return f"""
+        <div style="display: flex; align-items: center; margin-bottom: 20px;">
+            <img src="data:image/jpeg;base64,{img_b64}" style="height: 60px; margin-right: 15px; border-radius: 10px;">
+            <div style="display: flex; flex-direction: column;">
+                <h1 style="margin: 0; font-size: 3rem; line-height: 1;">EconoTotal</h1>
+                <p style="margin: 0; color: #888; font-size: 1.1rem; font-weight: 500;">Dashboard Financiero {datetime.now().year}</p>
+            </div>
+        </div>
+        """
+    return f"""
+        <div style="margin-bottom: 20px;">
+            <h1 style="margin: 0; font-size: 3rem; line-height: 1;">EconoTotal</h1>
+             <p style="margin: 0; color: #888; font-size: 1.1rem; font-weight: 500;">Dashboard Financiero {datetime.now().year}</p>
+        </div>
+    """
+
+def render_footer():
+    return """
+    <br><br>
+    <div style="width: 100%; text-align: center; padding: 20px; border-top: 1px solid #333; color: #888;">
+        <p style="font-size: 0.9rem; margin: 0;">EconoTotal © 2026 | Desarrollado por <strong>JuanTech</strong> ✨</p>
+    </div>
+    """
+
 # 1. Limpiamos caché al inicio para evitar que un cliente vea datos del anterior
 # ELIMINADO: Esto borraba el caché de TODOS los usuarios concurrentes. 
 # Ahora usamos load_data(sheet_name) que separa cachés por ID.
@@ -51,17 +85,18 @@ except Exception as e:
 
 # 3. EL MURO: SOLO mostramos Login si tras recuperar sesión sigue siendo None
 if settings.SHEET_NAME is None:
-    # Intentamos obtener el email para el mensaje
-    try:
-        email_actual = st.experimental_user.email if st.experimental_user.email else "No Detectado"
-    except:
-        email_actual = "Usuario Externo"
-        
+    # --- UI LOGIN ---
+    st.markdown(render_header(), unsafe_allow_html=True)
+    st.markdown("---")
+    
+    # Mensaje de Alerta (Versión Compacta)
     st.markdown(f"""
-    <div style="background-color: #f8d7da; color: #721c24; padding: 20px; border-radius: 10px; border: 1px solid #f5c6cb; text-align: center;">
-        <h2>🔐 Acceso Seguro</h2>
-        <p>No pudimos detectar tu cuenta de Google automáticamente.</p>
-        <p style="font-size: 0.9em;">Por motivos de seguridad y privacidad, ingresa tu email para validar tu identidad.</p>
+    <div style="background-color: #2b0c0e; color: #e6a5ac; padding: 15px; border-radius: 8px; border: 1px solid #5c1e23; margin-bottom: 20px; font-size: 0.9rem; display: flex; align-items: center;">
+        <span style="font-size: 1.5rem; margin-right: 15px;">🔒</span>
+        <div>
+            <strong>Acceso Seguro Requerido</strong><br>
+            Ingresa tu email registrado para validar tu identidad y acceder a los datos.
+        </div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -98,9 +133,10 @@ if settings.SHEET_NAME is None:
             else:
                 st.warning("⚠️ Por favor ingresa un email.")
     
+    st.markdown(render_footer(), unsafe_allow_html=True)
+    
     # Si llegamos aquí y sigue siendo None, paramos
-    st.stop() 
-
+    st.stop()
 # ---------------------------------------------------------
 # 🎨 ESTILOS Y DASHBOARD
 # ---------------------------------------------------------
@@ -155,40 +191,10 @@ def load_data(sheet_name):
 
 import base64
 
-# --- Main App ---
-def main():
-    # 0. Helper para imagen local a base64
-    def get_img_as_base64(file_path):
-        with open(file_path, "rb") as f:
-            data = f.read()
-        return base64.b64encode(data).decode()
-
+    # 0. Sidebar & Branding (Helpers Globales Ahora)
+    
     # 1. Header y Datos
-    # Usamos HTML puro para alineación perfecta Logo + Texto
-    logo_path = os.path.join(root_path, "src", "assets", "logo_v2.jpg")
-    
-    header_html = ""
-    if os.path.exists(logo_path):
-        img_b64 = get_img_as_base64(logo_path)
-        header_html = f"""
-        <div style="display: flex; align-items: center; margin-bottom: 20px;">
-            <img src="data:image/jpeg;base64,{img_b64}" style="height: 60px; margin-right: 15px; border-radius: 10px;">
-            <div style="display: flex; flex-direction: column;">
-                <h1 style="margin: 0; font-size: 3rem; line-height: 1;">EconoTotal</h1>
-                <p style="margin: 0; color: #888; font-size: 1.1rem; font-weight: 500;">Dashboard Financiero {datetime.now().year}</p>
-            </div>
-        </div>
-        """
-    else:
-        # Fallback sin logo
-        header_html = f"""
-        <div style="margin-bottom: 20px;">
-            <h1 style="margin: 0; font-size: 3rem; line-height: 1;">EconoTotal</h1>
-             <p style="margin: 0; color: #888; font-size: 1.1rem; font-weight: 500;">Dashboard Financiero {datetime.now().year}</p>
-        </div>
-        """
-    
-    st.markdown(header_html, unsafe_allow_html=True)
+    st.markdown(render_header(), unsafe_allow_html=True)
     st.markdown("---")
 
     with st.spinner("Sincronizando con Google Sheets..."):
@@ -332,13 +338,8 @@ def main():
             }
         )
 
-    # Footer (Estático al final, no Fixed)
-    st.markdown("""
-    <br><br>
-    <div style="width: 100%; text-align: center; padding: 20px; border-top: 1px solid #333; color: #888;">
-        <p style="font-size: 0.9rem; margin: 0;">EconoTotal © 2026 | Desarrollado por <strong>JuanTech</strong> ✨</p>
-    </div>
-    """, unsafe_allow_html=True)
+    # Footer (Usando Helper Global)
+    st.markdown(render_footer(), unsafe_allow_html=True)
 
 if __name__ == "__main__":
     main()
