@@ -27,8 +27,10 @@ st.set_page_config(
 # ==============================================================================
 
 # 1. Limpiamos caché al inicio para evitar que un cliente vea datos del anterior
-st.cache_data.clear()
-st.cache_resource.clear()
+# ELIMINADO: Esto borraba el caché de TODOS los usuarios concurrentes. 
+# Ahora usamos load_data(sheet_name) que separa cachés por ID.
+# st.cache_data.clear() 
+# st.cache_resource.clear()
 
 # 2. Inicializamos la Configuración para ver quién es el usuario
 try:
@@ -55,6 +57,31 @@ if config.SHEET_NAME is None:
     """, unsafe_allow_html=True)
     
     st.stop() # 🛑 AQUÍ MUERE EL CÓDIGO SI NO TIENE PERMISO
+
+# 🛑 DEBUG MODE (Para detectar fugas)
+# Mostrar info de sesión en el sidebar
+with st.sidebar:
+    st.header("🔧 Debug / Diagnóstico")
+    try:
+        debug_email = st.experimental_user.email
+    except:
+        debug_email = "No Detectado"
+        
+    st.write(f"**Usuario:** {debug_email}")
+    
+    if config.SHEET_NAME:
+        # Enmascarar ID
+        masked_id = config.SHEET_NAME[:5] + "..." + config.SHEET_NAME[-5:]
+        st.write(f"**Hoja ID:** {masked_id}")
+    else:
+        st.write("**Hoja ID:** N/A")
+        
+    if st.button("🗑️ Borrar Caché Local"):
+        st.cache_data.clear()
+        st.cache_resource.clear()
+        st.rerun()
+
+    st.markdown("---")
 
 # Estilos CSS Custom para compactar y tema oscuro
 st.markdown("""
