@@ -4,12 +4,11 @@ import plotly.express as px
 import sys
 import os
 
-# --- ARREGLO DE RUTAS ---
-# Calculamos la raíz del proyecto (2 carpetas arriba)
-root_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
-# Insertamos al PRINCIPIO de la lista (Índice 0) para obligar a Python a buscar aquí primero
+# --- INICIO DEL PARCHE OBLIGATORIO ---
+current_dir = os.path.dirname(os.path.abspath(__file__))
+root_path = os.path.abspath(os.path.join(current_dir, "../../"))
 sys.path.insert(0, root_path)
-# ------------------------
+# --- FIN DEL PARCHE ---
 
 from src.config import Config
 from src.services.google_sheets import GoogleSheetClient
@@ -22,6 +21,40 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed"
 )
+
+# ==============================================================================
+# 🟢 INICIO NUEVO CÓDIGO: BLOQUEO DE SEGURIDAD (PASO 2)
+# ==============================================================================
+
+# 1. Limpiamos caché al inicio para evitar que un cliente vea datos del anterior
+st.cache_data.clear()
+st.cache_resource.clear()
+
+# 2. Inicializamos la Configuración para ver quién es el usuario
+try:
+    config = Config()
+except Exception as e:
+    st.error(f"Error crítico de sistema: {e}")
+    st.stop()
+
+# 3. EL MURO: Si SHEET_NAME es None, detenemos todo.
+if config.SHEET_NAME is None:
+    # Intentamos obtener el email para el mensaje
+    try:
+        email_actual = st.experimental_user.email if st.experimental_user.email else "Usuario Desconocido"
+    except:
+        email_actual = "Usuario Externo"
+        
+    st.markdown(f"""
+    <div style="background-color: #f8d7da; color: #721c24; padding: 20px; border-radius: 10px; border: 1px solid #f5c6cb; text-align: center;">
+        <h2>🚫 ACCESO DENEGADO</h2>
+        <p>Hola <b>{email_actual}</b>, no tienes una hoja de cálculo asignada en este sistema.</p>
+        <hr style="border-top: 1px solid #f5c6cb;">
+        <p style="font-size: 0.9em;">Si eres cliente, por favor contacta al administrador para habilitar tu acceso.</p>
+    </div>
+    """, unsafe_allow_html=True)
+    
+    st.stop() # 🛑 AQUÍ MUERE EL CÓDIGO SI NO TIENE PERMISO
 
 # Estilos CSS Custom para compactar y tema oscuro
 st.markdown("""
@@ -51,12 +84,24 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # --- Carga de Datos ---
-@st.cache_data(ttl=300)
-def load_data():
+# EL CAMBIO CLAVE: Agregamos el argumento 'sheet_name'
+@st.cache_data(ttl=300, show_spinner=False)
+def load_data(sheet_name): 
+    # 1. Creamos la config base
     conf = Config()
+    
+    # 2. 🚨 FORZAMOS EL CAMBIO: Sobrescribimos el nombre de la hoja en la config
+    # con el nombre específico que recibimos de argumento.
+    # Esto asegura que el cliente de Google Sheets apunte a la hoja correcta.
+    conf.SHEET_NAME = sheet_name 
+    
+    # 3. Iniciamos el cliente con esa config específica
     client = GoogleSheetClient(conf)
+    
+    # 4. Descargamos
     raw_data = client.get_historical_data()
-    meta_config = client.get_meta_memory() # Fetch meta from Z1:Z3
+    meta_config = client.get_meta_memory()
+    
     return raw_data, meta_config
 
 # --- Main App ---
@@ -66,7 +111,10 @@ def main():
     
     with st.spinner("Sincronizando con Google Sheets..."):
         try:
-            raw_data, meta_config = load_data()
+            # CAMBIO CLAVE AQUÍ:
+            # Le pasamos la hoja que validamos en el paso de seguridad (config.SHEET_NAME)
+            raw_data, meta_config = load_data(config.SHEET_NAME)
+            
             if not raw_data:
                 st.error("No se pudieron cargar los datos.")
                 return
@@ -75,7 +123,7 @@ def main():
             analytics = FinancialAnalytics(raw_data, meta_config)
             
         except Exception as e:
-            st.error(f"Error crítico: {e}")
+            st.error(f"Error crítico cargando datos: {e}")
             return
 
     # 2. KPIs Principales
@@ -205,3 +253,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+# comentario

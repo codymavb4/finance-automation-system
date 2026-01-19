@@ -4,15 +4,25 @@ from src.logic.processor import TransactionProcessor
 # from src.logic.dashboard import DashboardBuilder
 
 class FinanceApp:
+    # 🟢 NUEVO: Método Constructor para recibir la configuración manual
+    def __init__(self, custom_config=None):
+        if custom_config:
+            # Caso GitHub Actions: Usamos la config inyectada con el ID del cliente
+            self.config = custom_config
+        else:
+            # Caso Web App / Default: Creamos una nueva (leerá .env o secrets)
+            self.config = Config()
+
     def run(self) -> None:
         print("🚀 Iniciando Sistema V3.6 (Arquitectura Sólida)...")
         
         # 1. Inicialización de Componentes
-        conf = Config()
+        # 🟢 CAMBIO: Usamos la config guardada en el __init__
+        conf = self.config 
+        
         sheets = GoogleSheetClient(conf)
         processor = TransactionProcessor(conf)
         # dashboard = DashboardBuilder(sheets, conf)
-
 
         # 2. ETL (Extract, Transform, Load)
         ws_borr, raw_rows = sheets.read_borrador()

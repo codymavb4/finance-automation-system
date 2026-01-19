@@ -1,6 +1,7 @@
 import os
 import pytz
 import json
+import streamlit as st
 from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 from dotenv import load_dotenv
@@ -59,20 +60,58 @@ class DashboardLayout:
 class Config:
     def __init__(self):
         load_dotenv()
-        self.SHEET_NAME: str = os.getenv("SHEET_NAME", "Finance_Automation_Test")
-        self.CREDS_JSON: str = os.getenv("GCP_SERVICE_ACCOUNT_JSON", "")
         self.TIMEZONE = pytz.timezone('America/Argentina/Buenos_Aires')
         self.COUNTRY: str = os.getenv("COUNTRY", "AR")
-        
-        # Layout Instance
         self.LAYOUT = DashboardLayout()
 
-        if not self.CREDS_JSON:
-            raise ValueError("❌ Falta GCP_SERVICE_ACCOUNT_JSON en .env")
+        # --- 1. LÓGICA DE SELECCIÓN DE HOJA (Routing Estricto) ---
+        self.SHEET_NAME = None  # <--- EMPEZAMOS VACÍOS
+
+        # A) Detectar usuario (Normalizamos a minúsculas para evitar errores)
+        try:
+            user_email = st.experimental_user.email
+            if user_email:
+                user_email = user_email.lower().strip() 
+        except:
+            user_email = None
+
+        # B) Buscar en la lista de clientes (Nube)
+        # Convertimos las claves de secrets a minúsculas por si acaso
+        if user_email:
+            if "clients" in st.secrets:
+                clients_dict = {k.lower(): v for k, v in st.secrets["clients"].items()}
+                
+                if user_email in clients_dict:
+                    self.SHEET_NAME = clients_dict[user_email]
+                    print(f"✅ Acceso Cliente: {user_email} -> {self.SHEET_NAME}")
+                else:
+                    self.SHEET_NAME = None # DENEGAR EXPLICITAMENTE si no está en la lista
+            else:
+                self.SHEET_NAME = None # DENEGAR si no hay configuración de clientes
+        
+        # C) Fallback SOLO si NO hay usuario detectado (Modo Local / Script)
+        # Si hay usuario pero no tiene hoja, NO entra aquí (seguridad)
+        elif os.path.exists(".env") and os.getenv("SHEET_NAME"):
+            self.SHEET_NAME = os.getenv("SHEET_NAME")
+            print(f"🔧 Modo Local. Hoja: {self.SHEET_NAME}")
+
+        # --- 2. CARGA DE CREDENCIALES ---
+        self.creds_dict = None
+        if "gcp_service_account" in st.secrets:
+            self.creds_dict = dict(st.secrets["gcp_service_account"])
+        elif os.getenv("GCP_SERVICE_ACCOUNT_JSON"):
+            try:
+                self.creds_dict = json.loads(os.getenv("GCP_SERVICE_ACCOUNT_JSON"))
+            except json.JSONDecodeError:
+                pass
+
+        if not self.creds_dict:
+            raise ValueError("❌ Falta configuración de credenciales.")
 
     def get_credentials(self) -> Credentials:
+        # Ya tenemos el diccionario listo, no hace falta json.loads
         return Credentials.from_service_account_info(
-            json.loads(self.CREDS_JSON), 
+            self.creds_dict, 
             scopes=["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
         )
 
@@ -155,8 +194,13 @@ class Config:
             'expensas': 'Vivienda',
             'limpieza': 'Vivienda',
             'luz': 'Servicios',
+            'edesur': 'Servicios',
+            'edenor': 'Servicios',
             'gas': 'Servicios',
+            'metrogas': 'Servicios',
+            'naturgy': 'Servicios',
             'agua': 'Servicios',
+            'aysa': 'Servicios',
             'internet': 'Servicios',
             'fibra': 'Servicios',
             'telefono': 'Servicios',
