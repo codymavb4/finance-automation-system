@@ -3,6 +3,7 @@ import pandas as pd
 import plotly.express as px
 import sys
 import os
+from datetime import datetime
 
 # --- INICIO DEL PARCHE OBLIGATORIO ---
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -16,10 +17,10 @@ from src.logic.analytics import FinancialAnalytics
 
 # --- Configuración Visual ---
 st.set_page_config(
-    page_title="Dashboard EconoTotal V3.6",
+    page_title="EconoTotal App",
     page_icon="📊",
     layout="wide",
-    initial_sidebar_state="collapsed"
+    initial_sidebar_state="expanded"
 )
 
 # ==============================================================================
@@ -151,8 +152,18 @@ def load_data(sheet_name):
 
 # --- Main App ---
 def main():
+    # 0. Sidebar & Branding
+    # Intentamos cargar el logo si existe
+    logo_path = os.path.join(root_path, "src", "assets", "logo.png")
+    if os.path.exists(logo_path):
+        st.sidebar.image(logo_path, use_container_width=True)
+    
+    st.sidebar.markdown("---")
+    st.sidebar.caption(f"© EconoTotal {datetime.now().year}")
+
     # 1. Header y Datos
-    st.title("📊 Dashboard Financiero")
+    st.title("EconoTotal")
+    st.subheader(f"Dashboard Financiero {datetime.now().year}")
     
     with st.spinner("Sincronizando con Google Sheets..."):
         try:
@@ -296,10 +307,6 @@ def main():
                 "Fecha_Movimiento": st.column_config.DateColumn(format="DD/MM/YYYY")
             }
         )
-
-    if st.button("🔄 Actualizar Datos"):
-        st.cache_data.clear()
-        st.rerun()
 
 if __name__ == "__main__":
     main()
