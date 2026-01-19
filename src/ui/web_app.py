@@ -50,7 +50,7 @@ def render_footer():
     return """
     <br><br>
     <div style="width: 100%; text-align: center; padding: 20px; border-top: 1px solid #333; color: #888;">
-        <p style="font-size: 0.9rem; margin: 0;">EconoTotal © 2026 | Desarrollado por <strong>JuanTech</strong> ✨</p>
+        <p style="font-size: 0.9rem; margin: 0;">EconoTotal © 2026 | Desarrollado por <strong>JuanTech</strong> 👨🏼💻</p>
     </div>
     """
 

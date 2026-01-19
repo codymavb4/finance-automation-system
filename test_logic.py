@@ -1,6 +1,9 @@
 import sys
 import os
+import sys
+import os
 from unittest.mock import MagicMock
+from datetime import datetime
 
 # Context setup
 sys.path.append(os.getcwd())
@@ -9,7 +12,7 @@ try:
     from src.settings import Settings
     from src.logic.processor import TransactionProcessor
     
-    print("✅ Imports successful.")
+    print("[OK] Imports successful.")
     
     # Mock Settings to avoid real credentials request if missing
     config = MagicMock()
@@ -20,7 +23,7 @@ try:
     
     # Instantiate Processor
     processor = TransactionProcessor(config)
-    print("✅ TransactionProcessor instantiated.")
+    print("[OK] TransactionProcessor instantiated.")
     
     # Test Fallback Logic (Regex) since we don't assume valid API Key for real LLM in this test env
     # We pass a row that forces fallback or just runs through the method
@@ -31,7 +34,7 @@ try:
     
     clean_rows, metas = processor.process_batch([dummy_row])
     
-    print("✅ process_batch executed without crash.")
+    print("[OK] process_batch executed without crash.")
     print("Test passed.")
 
 except Exception as e:
@@ -40,5 +43,5 @@ except Exception as e:
     from datetime import datetime # Fix for my mock config above
     
     # Re-try or just report error
-    print(f"❌ Test Failed: {e}")
+    print(f"[FAIL] Test Failed: {e}")
     sys.exit(1)
