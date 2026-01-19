@@ -20,7 +20,7 @@ st.set_page_config(
     page_title="EconoTotal App",
     page_icon="📊",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="collapsed"
 )
 
 # ==============================================================================
@@ -153,18 +153,27 @@ def load_data(sheet_name):
 # --- Main App ---
 def main():
     # 0. Sidebar & Branding
-    # Intentamos cargar el logo si existe
-    logo_path = os.path.join(root_path, "src", "assets", "logo.png")
-    if os.path.exists(logo_path):
-        st.sidebar.image(logo_path, use_container_width=True)
+    # (Eliminado por solicitud del usuario: "no debe estar ese menú desplegable")
     
-    st.sidebar.markdown("---")
-    st.sidebar.caption(f"© EconoTotal {datetime.now().year}")
-
     # 1. Header y Datos
-    st.title("EconoTotal")
-    st.subheader(f"Dashboard Financiero {datetime.now().year}")
+    # Layout de encabezado: Logo pequeño + Título armonizado
+    c_logo, c_title = st.columns([1, 15])
     
+    with c_logo:
+        logo_path = os.path.join(root_path, "src", "assets", "logo_v2.jpg")
+        if os.path.exists(logo_path):
+            st.image(logo_path, width=50) # Pequeño y discreto
+            
+    with c_title:
+        st.markdown("""
+        <div style="display: flex; flex-direction: column; justify-content: center; height: 100%;">
+            <h1 style="margin: 0; font-size: 2.5rem;">EconoTotal</h1>
+            <p style="margin: 0; color: gray; font-size: 1rem;">Dashboard Financiero 2026</p>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    st.markdown("---")
+
     with st.spinner("Sincronizando con Google Sheets..."):
         try:
             # CAMBIO CLAVE AQUÍ:
@@ -197,7 +206,6 @@ def main():
     
     with c_diag1:
         # Semáforo de Salud
-        # FIX: Pasamos ingresos, ahorro Y BALANCE para el cálculo correcto
         health_pct, status, msg = analytics.calculate_health_kpi(
             metrics['ingresos'], 
             metrics['ahorro'], 
@@ -210,7 +218,6 @@ def main():
 
     with c_diag2:
         # Meta 2026
-        # FIX: Usamos el capital total acumulado
         capital_actual = metrics['ahorro'] + metrics['balance'] 
         meta_data = analytics.calculate_meta_status(capital_actual)
 
@@ -307,6 +314,28 @@ def main():
                 "Fecha_Movimiento": st.column_config.DateColumn(format="DD/MM/YYYY")
             }
         )
+
+    # Footer
+    st.markdown("""
+    <style>
+    .footer {
+        position: fixed;
+        left: 0;
+        bottom: 0;
+        width: 100%;
+        background-color: #0E1117;
+        color: #FAFAFA;
+        text-align: center;
+        padding: 10px;
+        font-size: 0.8rem;
+        border-top: 1px solid #333;
+        z-index: 100;
+    }
+    </style>
+    <div class="footer">
+        <p>EconoTotal © 2026 | Desarrollado por <strong>JuanTech</strong> ✨</p>
+    </div>
+    """, unsafe_allow_html=True)
 
 if __name__ == "__main__":
     main()
