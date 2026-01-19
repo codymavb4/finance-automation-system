@@ -10,12 +10,12 @@ CLIENTS_TO_PROCESS = {
 }
 
 def run_automation():
-    print("🚀 Iniciando Protocolo de Automatización...")
+    print(">>> Iniciando Protocolo de Automatización...")
     
     first_client = True
     for client_name, sheet_id in CLIENTS_TO_PROCESS.items():
         if not first_client:
-            print("\n⏳ Esperando ciclo de enfriamiento (10s)...")
+            print("\n... Esperando ciclo de enfriamiento (10s) ...")
             time.sleep(10)
         
         first_client = False
@@ -30,12 +30,12 @@ def run_automation():
             app = FinanceApp(custom_config=conf)
             app.run() 
             
-            print(f"✅ {client_name}: Actualización completa.")
+            print(f"[OK] {client_name}: Actualización completa.")
             
         except Exception as e:
-            print(f"❌ Error en {client_name}: {e}")
+            print(f"[ERROR] Error en {client_name}: {e}")
 
-    print("\n🏁 Proceso finalizado.")
+    print("\n>>> Proceso finalizado.")
 
 if __name__ == "__main__":
     run_automation()

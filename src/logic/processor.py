@@ -36,13 +36,13 @@ class TransactionProcessor:
         ai_results = []
         if rows_for_llm:
             try:
-                print(f"🧠 Procesando {len(rows_for_llm)} items...")
+                print(f"[INFO] Procesando {len(rows_for_llm)} items...")
                 if self.llm_parser.is_active():
                     ai_results = self.llm_parser.parse_batch(rows_for_llm)
                 else:
-                    print("⚠️ LLM Off. Usando Regex.")
+                    print("[WARN] LLM Off. Usando Regex.")
             except Exception as e:
-                print(f"⚠️ Error IA: {e}")
+                print(f"[ERROR] Error IA: {e}")
             
             if not ai_results:
                 for raw_text in rows_for_llm:
