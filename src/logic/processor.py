@@ -1,4 +1,5 @@
 from datetime import datetime
+import re
 from typing import List, Any, Optional, Tuple, Dict, Union
 from src.logic.llm_parser import LLMTransactionParser # Importamos el cerebro
 
@@ -47,14 +48,28 @@ class TransactionProcessor:
             print(f"🧠 Enviando {len(rows_for_llm)} transacciones a Gemini...")
             ai_results = self.llm_parser.parse_batch(rows_for_llm)
             
-            if not ai_results:
-                print("⚠️ Fallo IA. Intentando fallback regex...")
-                # Fallback manual por si falla la API
-                for row in raw_rows:
-                     # (Simplificado: Si falla IA, este fallback requeriría reimplementar la logica vieja aqui o llamarla)
-                     # Por ahora asumimos que si tiene API Key, funciona. Si no, retornará vacío.
-                     pass
+        # 2. Procesamiento Masivo con IA
+        ai_results = []
+        if rows_for_llm:
+            try:
+                print(f"🧠 Enviando {len(rows_for_llm)} transacciones a Gemini...")
+                if self.llm_parser.is_active():
+                    ai_results = self.llm_parser.parse_batch(rows_for_llm)
+                else:
+                    print("⚠️ LLM Inactivo (Sin Key). Saltando a fallback manual.")
+            except Exception as e:
+                print(f"⚠️ Error Crítico en IA: {e}")
             
+            # --- FALLBACK SYSTEM ---
+            if not ai_results:
+                print("⚠️ Activando Protocolo de Emergencia (Regex Fallback)...")
+                # Si falló la IA o no hay Key, usamos regex básico para no perder datos
+                for raw_text in rows_for_llm:
+                     fallback_row = self._fallback_parse_raw(raw_text)
+                     if fallback_row:
+                         # Formato compatible con el bucle de abajo
+                         ai_results.append(fallback_row)
+
             for res in ai_results:
                 try:
                     # Convertimos el dict del LLM al formato de lista para GSheets
@@ -116,3 +131,46 @@ class TransactionProcessor:
                     print(f"⚠️ Error parseando Meta '{cell_str}': {e}")
                     return None
         return None
+
+    def _fallback_parse_raw(self, text: str) -> Dict[str, Any]:
+        """
+        Extracción de emergencia basada en RegEx simple.
+        Busca el número más grande y lo toma como monto.
+        """
+        try:
+            # 1. Buscar todos los numeros
+            matches = re.finditer(r'(?:\$)?(\d+(?:[.,]\d+)?)', text)
+            candidates = []
+            
+            for match in matches:
+                num_str = match.group(1)
+                # Normalizar "1.000,50" -> 1000.50
+                clean_num = num_str.replace('.', '').replace(',', '.') if ',' in num_str and '.' in num_str else num_str.replace(',', '.')
+                try:
+                    val = float(clean_num)
+                    # Filtramos años 
+                    if not (2020 < val < 2030):
+                        candidates.append((val, match.group(0)))
+                except: pass
+            
+            if not candidates:
+                return {} # No se encontró monto
+
+            # 2. Elegir el mayor (asumimos que es el precio)
+            candidates.sort(key=lambda x: x[0], reverse=True)
+            best_val, best_str = candidates[0]
+            
+            # 3. Limpiar descripción
+            desc = text.replace(best_str, '', 1).strip()
+            desc = re.sub(r'\s+', ' ', desc).strip()
+            if not desc: desc = "Gasto Varios"
+
+            return {
+                "descripcion": desc,
+                "monto": best_val,
+                "categoria": "Varios (Fallback)",
+                "tipo": "Gasto"
+            }
+        except Exception as e:
+            print(f"Error Fallback Regex: {e}")
+            return {}
