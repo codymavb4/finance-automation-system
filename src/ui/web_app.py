@@ -150,28 +150,42 @@ def load_data(sheet_name):
     
     return raw_data, meta_config
 
+import base64
+
 # --- Main App ---
 def main():
-    # 0. Sidebar & Branding
-    # (Eliminado por solicitud del usuario: "no debe estar ese menú desplegable")
-    
+    # 0. Helper para imagen local a base64
+    def get_img_as_base64(file_path):
+        with open(file_path, "rb") as f:
+            data = f.read()
+        return base64.b64encode(data).decode()
+
     # 1. Header y Datos
-    # Layout de encabezado: Logo pequeño + Título armonizado
-    c_logo, c_title = st.columns([1, 15])
+    # Usamos HTML puro para alineación perfecta Logo + Texto
+    logo_path = os.path.join(root_path, "src", "assets", "logo_v2.jpg")
     
-    with c_logo:
-        logo_path = os.path.join(root_path, "src", "assets", "logo_v2.jpg")
-        if os.path.exists(logo_path):
-            st.image(logo_path, width=50) # Pequeño y discreto
-            
-    with c_title:
-        st.markdown("""
-        <div style="display: flex; flex-direction: column; justify-content: center; height: 100%;">
-            <h1 style="margin: 0; font-size: 2.5rem;">EconoTotal</h1>
-            <p style="margin: 0; color: gray; font-size: 1rem;">Dashboard Financiero 2026</p>
+    header_html = ""
+    if os.path.exists(logo_path):
+        img_b64 = get_img_as_base64(logo_path)
+        header_html = f"""
+        <div style="display: flex; align-items: center; margin-bottom: 20px;">
+            <img src="data:image/jpeg;base64,{img_b64}" style="height: 60px; margin-right: 15px; border-radius: 10px;">
+            <div style="display: flex; flex-direction: column;">
+                <h1 style="margin: 0; font-size: 3rem; line-height: 1;">EconoTotal</h1>
+                <p style="margin: 0; color: #888; font-size: 1.1rem; font-weight: 500;">Dashboard Financiero {datetime.now().year}</p>
+            </div>
         </div>
-        """, unsafe_allow_html=True)
+        """
+    else:
+        # Fallback sin logo
+        header_html = f"""
+        <div style="margin-bottom: 20px;">
+            <h1 style="margin: 0; font-size: 3rem; line-height: 1;">EconoTotal</h1>
+             <p style="margin: 0; color: #888; font-size: 1.1rem; font-weight: 500;">Dashboard Financiero {datetime.now().year}</p>
+        </div>
+        """
     
+    st.markdown(header_html, unsafe_allow_html=True)
     st.markdown("---")
 
     with st.spinner("Sincronizando con Google Sheets..."):
@@ -315,28 +329,13 @@ def main():
             }
         )
 
-    # Footer
+    # Footer (Estático al final, no Fixed)
     st.markdown("""
-    <style>
-    .footer {
-        position: fixed;
-        left: 0;
-        bottom: 0;
-        width: 100%;
-        background-color: #0E1117;
-        color: #FAFAFA;
-        text-align: center;
-        padding: 10px;
-        font-size: 0.8rem;
-        border-top: 1px solid #333;
-        z-index: 100;
-    }
-    </style>
-    <div class="footer">
-        <p>EconoTotal © 2026 | Desarrollado por <strong>JuanTech</strong> ✨</p>
+    <br><br>
+    <div style="width: 100%; text-align: center; padding: 20px; border-top: 1px solid #333; color: #888;">
+        <p style="font-size: 0.9rem; margin: 0;">EconoTotal © 2026 | Desarrollado por <strong>JuanTech</strong> ✨</p>
     </div>
     """, unsafe_allow_html=True)
 
 if __name__ == "__main__":
     main()
-# comentario
