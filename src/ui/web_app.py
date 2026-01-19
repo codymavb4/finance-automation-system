@@ -208,7 +208,7 @@ def main():
         nombre_meta = meta_data['nombre']
         target = meta_data['meta_objetivo']
         
-        if progreso >= 1.0:
+        if progreso >= 1.0 and target > 1:
             # Estado: OBJETIVO LOGRADO
             st.markdown(f"""
             <div style="background-color: #d1e7dd; color: #0f5132; padding: 10px; border-radius: 5px; border: 1px solid #badbcc;">
@@ -218,6 +218,11 @@ def main():
                 🎉 ¡OBJETIVO LOGRADO! Superávit: ${meta_data['superavit']:,.0f}
             </div>
             """, unsafe_allow_html=True)
+            
+        elif target <= 1:
+            # Estado: SIN META
+            st.info("🎯 **Meta no configurada.** Puedes definir una en la hoja 'Borrador_Finanzas' (ej: 'META: Auto, 5000').")
+            
         else:
             # Estado: EN PROGRESO
             st.progress(progreso, text=f"🎯 Meta: {nombre_meta} | ${capital_actual:,.0f} / ${target:,.0f}")
