@@ -1,5 +1,4 @@
 import os
-# FORCE UPDATE: 2026-01-19 01:35 Fix Config Cache
 import pytz
 import json
 import streamlit as st
@@ -65,9 +64,9 @@ class Config:
         self.COUNTRY: str = os.getenv("COUNTRY", "AR")
         self.LAYOUT = DashboardLayout()
 
-        # --- 1. LÓGICA DE SELECCIÓN DE HOJA (Routing Estricto) ---
+        # --- 1. LÓGICA DE SELECCIÓN DE HOJA (Routing Estricto v2) ---
         self.SHEET_NAME = None  
-        self.CONFIG_SOURCE = "Unknown" # Para debug
+        self.CONFIG_SOURCE = "Init (Fresh)" # Default para verificar recarga
 
         # A) Detectar usuario (Normalizamos a minúsculas)
         try:
@@ -87,17 +86,18 @@ class Config:
                     self.CONFIG_SOURCE = f"Cloud Secret ({user_email})"
                     print(f"✅ Acceso Cliente: {user_email} -> {self.SHEET_NAME}")
                 else:
-                    # Usuario detectado pero NO autorizado -> BLOQUEO
+                    # Usuario detectado pero MALA SUERTE (No autorizado) -> BLOQUEO
                     print(f"⛔ Acceso Denegado: {user_email} no está en lista.")
                     self.SHEET_NAME = None 
                     self.CONFIG_SOURCE = f"Cloud Block ({user_email})"
             else:
-                # No hay usuario detectado en Cloud -> BLOQUEO
-                # (Previene que un refresh rápido tome basura del env)
+                # No hay usuario detectado en Cloud -> BLOQUEO TOTAL
+                # Ignoramos cualquier .env local que se haya subido por error
                 self.SHEET_NAME = None 
                 self.CONFIG_SOURCE = "Cloud Block (No User)"
         
         # C) LOCAL MODE: Fallback a .env SOLO si NO estamos en Cloud
+        # Para saber si estamos en cloud, confiamos en la ausencia de st.secrets['clients']
         elif os.path.exists(".env") and os.getenv("SHEET_NAME"):
             self.SHEET_NAME = os.getenv("SHEET_NAME")
             self.CONFIG_SOURCE = "Local .env"
@@ -130,7 +130,7 @@ class Config:
 
     @property
     def PRIORITY_KEYWORDS(self) -> Dict[str, str]:
-        # ... (Mantener diccionario exacto para no romper lógica de negocio)
+        # Palabras clave de alta prioridad (Fiscales, Deudas, Deducibles)
         return {
             # --- FISCAL Y DEDUCIBLES (Prioridad Alta) ---
             'monotributo': 'Impuestos - Monotributo',
@@ -169,7 +169,7 @@ class Config:
 
     @property
     def STANDARD_KEYWORDS(self) -> Dict[str, str]:
-        # ... (Mantener diccionario exacto)
+        # Palabras clave estándar
         return {
             # --- INGRESOS ---
             'sueldo': 'Ingresos',
@@ -260,23 +260,6 @@ class Config:
             'subte': 'Transporte',
             'colectivo': 'Transporte',
             'sube': 'Transporte',
-            'estacionamiento': 'Transporte',
-            'lavadero': 'Transporte',
-            'mecanico': 'Transporte',
-            # --- COMIDA Y SALIDAS ---
-            'rappi': 'Delivery',
-            'pedidosya': 'Delivery',
-            'delivery': 'Delivery',
-            'restaurant': 'Salidas',
-            'resto': 'Salidas',
-            'cena': 'Salidas',
-            'almuerzo': 'Salidas',
-            'hamburguesa': 'Salidas',
-            'mcdonalds': 'Salidas',
-            'sushi': 'Salidas',
-            'pizza': 'Salidas',
-            'cafe': 'Salidas',
-            'starbucks': 'Salidas',
             'estacionamiento': 'Transporte',
             'lavadero': 'Transporte',
             'mecanico': 'Transporte',
