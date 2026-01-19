@@ -85,15 +85,18 @@ class Config:
                     self.SHEET_NAME = clients_dict[user_email]
                     print(f"✅ Acceso Cliente: {user_email} -> {self.SHEET_NAME}")
                 else:
-                    self.SHEET_NAME = None # DENEGAR EXPLICITAMENTE si no está en la lista
+                    self.SHEET_NAME = None 
             else:
-                self.SHEET_NAME = None # DENEGAR si no hay configuración de clientes
+                self.SHEET_NAME = None 
         
-        # C) Fallback SOLO si NO hay usuario detectado (Modo Local / Script)
-        # Si hay usuario pero no tiene hoja, NO entra aquí (seguridad)
-        elif os.path.exists(".env") and os.getenv("SHEET_NAME"):
+        # C) Fallback: SOLO si NO estamos en modo multi-tenant (sin secrets de clientes)
+        # Si hay secrets de clientes, ENTONCES el fallback está PROHIBIDO para prevenir fugas
+        elif "clients" not in st.secrets and os.path.exists(".env") and os.getenv("SHEET_NAME"):
             self.SHEET_NAME = os.getenv("SHEET_NAME")
             print(f"🔧 Modo Local. Hoja: {self.SHEET_NAME}")
+        else:
+             # Si hay clientes configurados pero no reconocimos al usuario -> None
+            self.SHEET_NAME = None
 
         # --- 2. CARGA DE CREDENCIALES ---
         self.creds_dict = None

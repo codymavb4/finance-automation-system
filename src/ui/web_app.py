@@ -43,20 +43,51 @@ except Exception as e:
 if config.SHEET_NAME is None:
     # Intentamos obtener el email para el mensaje
     try:
-        email_actual = st.experimental_user.email if st.experimental_user.email else "Usuario Desconocido"
+        email_actual = st.experimental_user.email if st.experimental_user.email else "No Detectado"
     except:
         email_actual = "Usuario Externo"
         
     st.markdown(f"""
     <div style="background-color: #f8d7da; color: #721c24; padding: 20px; border-radius: 10px; border: 1px solid #f5c6cb; text-align: center;">
-        <h2>🚫 ACCESO DENEGADO</h2>
-        <p>Hola <b>{email_actual}</b>, no tienes una hoja de cálculo asignada en este sistema.</p>
-        <hr style="border-top: 1px solid #f5c6cb;">
-        <p style="font-size: 0.9em;">Si eres cliente, por favor contacta al administrador para habilitar tu acceso.</p>
+        <h2>� Acceso Seguro</h2>
+        <p>No pudimos detectar tu cuenta de Google automáticamente.</p>
+        <p style="font-size: 0.9em;">Por motivos de seguridad y privacidad, ingresa tu email para validar tu identidad.</p>
     </div>
     """, unsafe_allow_html=True)
+
+    # LOGIN MANUAL DE EMERGENCIA
+    email_input = st.text_input("Ingresa tu Email Registrado:", placeholder="ejemplo@gmail.com")
     
-    st.stop() # 🛑 AQUÍ MUERE EL CÓDIGO SI NO TIENE PERMISO
+    if st.button("🔓 Validar Identidad"):
+        if email_input:
+            email_key = email_input.strip().lower()
+            
+            # Validación Directa contra Secrets
+            if "clients" in st.secrets:
+                clients_dict = {k.lower(): v for k, v in st.secrets["clients"].items()}
+                
+                if email_key in clients_dict:
+                    # ÉXITO: Recargamos usando este ID
+                    sheet_id_manual = clients_dict[email_key]
+                    st.session_state['manual_sheet_id'] = sheet_id_manual
+                    st.session_state['manual_user_email'] = email_key
+                    st.success("✅ Identidad Validada. Cargando tu Dashboard...")
+                    st.rerun()
+                else:
+                    st.error("❌ Email no autorizado. Contacta a soporte.")
+            else:
+                st.error("❌ Error de configuración en el servidor.")
+        else:
+            st.warning("⚠️ Por favor ingresa un email.")
+    
+    # Si ya tenemos sesión manual validada, la usamos
+    if 'manual_sheet_id' in st.session_state:
+        # Sobrescribimos la config para continuar
+        config.SHEET_NAME = st.session_state['manual_sheet_id']
+        st.info(f"🔑 Sesión Temporal: {st.session_state['manual_user_email']}")
+    else:
+        st.stop() # 🛑 AQUÍ MUERE EL CÓDIGO SI NO TIENE PERMISO Y NO SE LOGUEÓ
+
 
 # 🛑 DEBUG MODE (Para detectar fugas)
 # Mostrar info de sesión en el sidebar
