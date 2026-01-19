@@ -18,8 +18,8 @@ def run_automation():
     first_client = True
     for client_name, sheet_id in CLIENTS_TO_PROCESS.items():
         if not first_client:
-            print("\n⏳ Esperando 5 minutos para el siguiente cliente...")
-            time.sleep(300) # 5 minutos de delay solicitado
+            print("\n⏳ Esperando 10 segundos para el siguiente cliente...")
+            time.sleep(10) # Reducido de 5 min a 10 seg (Optimización)
         
         first_client = False
         

@@ -110,16 +110,28 @@ class Settings: # Renamed from Config
 
         # --- 2. CARGA DE CREDENCIALES ---
         self.creds_dict = None
-        if "gcp_service_account" in st.secrets:
-            self.creds_dict = dict(st.secrets["gcp_service_account"])
-        elif os.getenv("GCP_SERVICE_ACCOUNT_JSON"):
+        
+        # Intentamos obtener credenciales de ENV VAR (GitHub Actions / Docker) primero
+        if os.getenv("GCP_SERVICE_ACCOUNT_JSON"):
             try:
                 self.creds_dict = json.loads(os.getenv("GCP_SERVICE_ACCOUNT_JSON"))
+                print("🔑 Usando credenciales de entorno (ENV).")
             except json.JSONDecodeError:
+                print("❌ Error decodificando GCP_SERVICE_ACCOUNT_JSON del entorno.")
+
+        # Si no hay ENV, intentamos Streamlit Secrets (Cloud / Local)
+        if not self.creds_dict:
+            try:
+                # Acceder a st.secrets lanzará error si no existe secrets.toml
+                if "gcp_service_account" in st.secrets:
+                    self.creds_dict = dict(st.secrets["gcp_service_account"])
+                    print("🔑 Usando credenciales de Streamlit Secrets.")
+            except Exception:
+                # Silenciosamente ignoramos el error de secrets para permitir funcionamiento headless
                 pass
 
         if not self.creds_dict:
-            raise ValueError("❌ Falta configuración de credenciales.")
+            raise ValueError("❌ Falta configuración de credenciales. Asegúrate de tener GCP_SERVICE_ACCOUNT_JSON en las variables de entorno o secrets.toml")
 
     def get_credentials(self) -> Credentials:
         # Ya tenemos el diccionario listo, no hace falta json.loads
