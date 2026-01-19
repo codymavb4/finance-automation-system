@@ -118,6 +118,7 @@ class Settings: # Renamed from Config
 
         # --- 2. CARGA DE CREDENCIALES ---
         self.creds_dict = None
+        self.GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY") # Nueva Key para LLM
         
         # Intentamos obtener credenciales de ENV VAR (GitHub Actions / Docker) primero
         if os.getenv("GCP_SERVICE_ACCOUNT_JSON"):
