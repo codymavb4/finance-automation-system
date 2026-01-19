@@ -221,7 +221,7 @@ def main():
             
         elif target <= 1:
             # Estado: SIN META
-            st.info("🎯 **Meta no configurada.** Puedes definir una en la hoja 'Borrador_Finanzas' (ej: 'META: Auto, 5000').")
+            st.info("🎯 **Meta no configurada.** Puedes definir una en la hoja 'Borrador_Finanzas' (ej: 'META: Auto, 5000, 20-12-2026').")
             
         else:
             # Estado: EN PROGRESO
