@@ -104,8 +104,13 @@ with st.sidebar:
         # Enmascarar ID
         masked_id = config.SHEET_NAME[:5] + "..." + config.SHEET_NAME[-5:]
         st.write(f"**Hoja ID:** {masked_id}")
+        st.write(f"**Fuente:** {getattr(config, 'CONFIG_SOURCE', 'Unknown')}")
+        
+        if "Finance_Automation_Test" in config.SHEET_NAME:
+            st.error("⚠️ ESTÁS VIENDO DATOS DE PRUEBA")
     else:
         st.write("**Hoja ID:** N/A")
+        st.write(f"**Fuente:** {getattr(config, 'CONFIG_SOURCE', 'Unknown')}")
         
     if st.button("🗑️ Borrar Caché Local"):
         st.cache_data.clear()

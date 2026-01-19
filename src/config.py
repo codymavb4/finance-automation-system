@@ -65,7 +65,8 @@ class Config:
         self.LAYOUT = DashboardLayout()
 
         # --- 1. LÓGICA DE SELECCIÓN DE HOJA (Routing Estricto) ---
-        self.SHEET_NAME = None  # <--- INICIALIZACIÓN POR DEFECTO
+        self.SHEET_NAME = None  
+        self.CONFIG_SOURCE = "Unknown" # Para debug
 
         # A) Detectar usuario (Normalizamos a minúsculas)
         try:
@@ -82,24 +83,29 @@ class Config:
                 
                 if user_email in clients_dict:
                     self.SHEET_NAME = clients_dict[user_email]
+                    self.CONFIG_SOURCE = f"Cloud Secret ({user_email})"
                     print(f"✅ Acceso Cliente: {user_email} -> {self.SHEET_NAME}")
                 else:
                     # Usuario detectado pero NO autorizado -> BLOQUEO
                     print(f"⛔ Acceso Denegado: {user_email} no está en lista.")
                     self.SHEET_NAME = None 
+                    self.CONFIG_SOURCE = f"Cloud Block ({user_email})"
             else:
                 # No hay usuario detectado en Cloud -> BLOQUEO
                 # (Previene que un refresh rápido tome basura del env)
                 self.SHEET_NAME = None 
+                self.CONFIG_SOURCE = "Cloud Block (No User)"
         
         # C) LOCAL MODE: Fallback a .env SOLO si NO estamos en Cloud
         elif os.path.exists(".env") and os.getenv("SHEET_NAME"):
             self.SHEET_NAME = os.getenv("SHEET_NAME")
+            self.CONFIG_SOURCE = "Local .env"
             print(f"🔧 Modo Local. Hoja: {self.SHEET_NAME}")
             
         else:
             # Ni Cloud ni Local -> Nada.
             self.SHEET_NAME = None
+            self.CONFIG_SOURCE = "None (Default)"
 
         # --- 2. CARGA DE CREDENCIALES ---
         self.creds_dict = None
