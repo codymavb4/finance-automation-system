@@ -1,4 +1,14 @@
+# --- Seguridad (CRÍTICO) ---
 .env
-*.json
+.streamlit/secrets.toml
+**/*.toml  # Opcional: Bloquea todos los toml si quieres estar ultra seguro (excepto config.toml)
+
+# --- Archivos de Python y Entorno ---
 __pycache__/
+*.py[cod]
 .venv/
+venv/
+
+# --- Otros ---
+*.log
+.DS_Store
