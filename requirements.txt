@@ -6,3 +6,4 @@ pytz
 plotly
 streamlit
 google-generativeai
+requests

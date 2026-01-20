@@ -4,6 +4,7 @@ import plotly.express as px
 import sys
 import os
 import base64
+import time
 from datetime import datetime
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -13,7 +14,9 @@ sys.path.insert(0, root_path)
 from src.settings import Settings
 from src.services.google_sheets import GoogleSheetClient
 from src.logic.analytics import FinancialAnalytics
+from src.services.auth import FirebaseAuth
 
+# --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
     page_title="EconoTotal App",
     page_icon="📊",
@@ -21,6 +24,32 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
+# --- ESTILOS CSS ---
+st.markdown("""
+<style>
+    div[data-testid="stMetric"] {
+        background-color: #262730;
+        border: 1px solid #3d3d3d;
+        padding: 15px;
+        border-radius: 10px;
+        box-shadow: 2px 2px 5px rgba(0,0,0,0.3);
+    }
+    .success-box {
+        background-color: #d4edda;
+        color: #155724;
+        padding: 15px;
+        border-radius: 10px;
+        border: 1px solid #c3e6cb;
+        text-align: center;
+        font-weight: bold;
+    }
+    .block-container {
+        padding-top: 2rem;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# --- FUNCIONES AUXILIARES DE UI ---
 def get_img_as_base64(file_path):
     with open(file_path, "rb") as f:
         data = f.read()
@@ -54,89 +83,7 @@ def render_footer():
     </div>
     """
 
-try:
-    settings = Settings()
-    
-    if 'manual_sheet_id' in st.session_state:
-        settings.SHEET_NAME = st.session_state['manual_sheet_id']
-        if 'login_success_shown' not in st.session_state:
-            st.toast(f"🔓 Sesión Activa: {st.session_state['manual_user_email']}", icon="✅")
-            st.session_state['login_success_shown'] = True
-
-except Exception as e:
-    st.error(f"Error crítico de sistema: {e}")
-    st.stop()
-
-if settings.SHEET_NAME is None:
-    st.markdown(render_header(), unsafe_allow_html=True)
-    st.markdown("---")
-    
-    st.markdown(f"""
-    <div style="background-color: #2b0c0e; color: #e6a5ac; padding: 15px; border-radius: 8px; border: 1px solid #5c1e23; margin-bottom: 20px; font-size: 0.9rem; display: flex; align-items: center;">
-        <span style="font-size: 1.5rem; margin-right: 15px;">🔒</span>
-        <div>
-            <strong>Acceso Seguro Requerido</strong><br>
-            Ingresa tu email registrado para validar tu identidad y acceder a los datos.
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    with st.form("auth_form"):
-        col_log1, col_log2 = st.columns([2, 1])
-        with col_log1:
-            email_input = st.text_input("Ingresa tu Email Registrado:", placeholder="ejemplo@gmail.com")
-        
-        with col_log2:
-            st.write("") 
-            st.write("") 
-            submitted = st.form_submit_button("🔓 Validar Identidad")
-        
-        if submitted:
-            if email_input:
-                email_key = email_input.strip().lower()
-                
-                if "clients" in st.secrets:
-                    clients_dict = {k.lower(): v for k, v in st.secrets["clients"].items()}
-                    
-                    if email_key in clients_dict:
-                        sheet_id_manual = clients_dict[email_key]
-                        st.session_state['manual_sheet_id'] = sheet_id_manual
-                        st.session_state['manual_user_email'] = email_key
-                        st.rerun()
-                    else:
-                        st.error("❌ Email no autorizado. Contacta a soporte.")
-                else:
-                    st.error("❌ Error de configuración en el servidor.")
-            else:
-                st.warning("⚠️ Por favor ingresa un email.")
-    
-    st.markdown(render_footer(), unsafe_allow_html=True)
-    st.stop()
-
-st.markdown("""
-<style>
-    div[data-testid="stMetric"] {
-        background-color: #262730;
-        border: 1px solid #3d3d3d;
-        padding: 15px;
-        border-radius: 10px;
-        box-shadow: 2px 2px 5px rgba(0,0,0,0.3);
-    }
-    .success-box {
-        background-color: #d4edda;
-        color: #155724;
-        padding: 15px;
-        border-radius: 10px;
-        border: 1px solid #c3e6cb;
-        text-align: center;
-        font-weight: bold;
-    }
-    .block-container {
-        padding-top: 2rem;
-    }
-</style>
-""", unsafe_allow_html=True)
-
+# --- GESTIÓN DE DATOS ---
 @st.cache_data(ttl=300, show_spinner=False)
 def load_data(sheet_name): 
     conf = Settings()
@@ -149,16 +96,132 @@ def load_data(sheet_name):
     
     return raw_data, meta_config
 
+# --- PANTALLA DE LOGIN CON FIREBASE ---
+def login_screen():
+    st.markdown(render_header(), unsafe_allow_html=True)
+    st.markdown("---")
+    
+    # Inicializar el servicio de Auth
+    auth = FirebaseAuth()
+
+    # Estado para controlar si mostramos el formulario de "Recuperar Password"
+    if "show_reset_flow" not in st.session_state:
+        st.session_state["show_reset_flow"] = False
+
+    # --- FLUJO 1: RECUPERACIÓN DE CONTRASEÑA ---
+    if st.session_state["show_reset_flow"]:
+        st.warning("📧 Recuperación de Contraseña")
+        with st.form("reset_form"):
+            email_reset = st.text_input("Ingresa tu email registrado:").strip().lower()
+            col_res1, col_res2 = st.columns(2)
+            with col_res1:
+                submit_reset = st.form_submit_button("Enviar Correo")
+            with col_res2:
+                cancel_reset = st.form_submit_button("Cancelar")
+
+            if submit_reset:
+                if email_reset:
+                    res = auth.reset_password(email_reset)
+                    if res["success"]:
+                        st.success("✅ Correo enviado. Revisa tu bandeja de entrada (y spam) para cambiar tu contraseña.")
+                        st.session_state["show_reset_flow"] = False # Volver al login
+                    else:
+                        st.error(f"Error: {res['error']}")
+                else:
+                    st.error("Ingresa un email.")
+            
+            if cancel_reset:
+                st.session_state["show_reset_flow"] = False
+                st.rerun()
+
+    # --- FLUJO 2: LOGIN NORMAL ---
+    else:
+        st.markdown(f"""
+        <div style="background-color: #2b0c0e; color: #e6a5ac; padding: 15px; border-radius: 8px; border: 1px solid #5c1e23; margin-bottom: 20px; font-size: 0.9rem; display: flex; align-items: center;">
+            <span style="font-size: 1.5rem; margin-right: 15px;">🔒</span>
+            <div>
+                <strong>Acceso Seguro</strong><br>
+                Ingresa tus credenciales de EconoTotal.
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        with st.form("auth_form"):
+            col_log1, col_log2 = st.columns(2)
+            with col_log1:
+                email_input = st.text_input("📧 Email:", placeholder="usuario@gmail.com").strip().lower()
+            with col_log2:
+                password_input = st.text_input("🔑 Contraseña:", type="password")
+            
+            submitted = st.form_submit_button("🔓 Iniciar Sesión", use_container_width=True)
+            
+            if submitted:
+                # 1. Verificar Autenticación (Firebase)
+                result = auth.login(email_input, password_input)
+                
+                if result["success"]:
+                    # 2. Verificar Autorización (¿Tiene este email una hoja asignada?)
+                    # (Esto sigue dependiendo de secrets.toml para mapear email -> hoja)
+                    if "clients" in st.secrets and email_input in st.secrets["clients"]:
+                        st.success("✅ Credenciales válidas. Ingresando...")
+                        st.session_state['authenticated'] = True
+                        st.session_state['user_email'] = email_input
+                        st.session_state['sheet_id'] = st.secrets["clients"][email_input]
+                        time.sleep(1)
+                        st.rerun()
+                    else:
+                         # Fallback if clients section is missing or user not found there but found in firebase
+                         st.error(f"⛔ Tu usuario existe en Firebase pero no tiene una hoja asignada en secrets.toml. Contacta al administrador.")
+                else:
+                    err_msg = result["error"]
+                    if "INVALID_PASSWORD" in err_msg:
+                        st.error("❌ Contraseña incorrecta.")
+                    elif "EMAIL_NOT_FOUND" in err_msg:
+                        st.error("❌ Email no registrado.")
+                    else:
+                        st.error(f"Error de acceso: {err_msg}")
+
+        # Botón para activar el modo "Olvidé contraseña"
+        if st.button("¿Olvidaste tu contraseña?", type="secondary"):
+            st.session_state["show_reset_flow"] = True
+            st.rerun()
+
+    st.markdown(render_footer(), unsafe_allow_html=True)
+
+# --- MAIN APP ---
 def main():
+    # 1. Inicializar Estado de Sesión
+    if 'authenticated' not in st.session_state:
+        st.session_state['authenticated'] = False
+
+    # 2. Control de Flujo: Si no está autenticado, mostrar Login y DETENER ejecución
+    if not st.session_state['authenticated']:
+        login_screen()
+        st.stop()
+
+    # --- ZONA PRIVADA (SOLO USUARIOS LOGUEADOS) ---
+    
+    # Barra Lateral con Info de Usuario y Logout
+    with st.sidebar:
+        st.info(f"👤 Usuario: **{st.session_state['user_email']}**")
+        if st.button("cerrar Sesión", type="primary"):
+            st.session_state['authenticated'] = False
+            st.session_state['user_email'] = None
+            st.session_state['sheet_id'] = None
+            st.rerun()
+
+    # Header Principal
     st.markdown(render_header(), unsafe_allow_html=True)
     st.markdown("---")
 
-    with st.spinner("Sincronizando con Google Sheets..."):
+    # Carga de Datos usando el ID de la sesión
+    with st.spinner(f"Sincronizando datos de {st.session_state['user_email']}..."):
         try:
-            raw_data, meta_config = load_data(settings.SHEET_NAME)
+            # Usamos el ID guardado en sesión
+            raw_data, meta_config = load_data(st.session_state['sheet_id'])
             
             if not raw_data:
-                st.error("No se pudieron cargar los datos.")
+                st.error("No se pudieron cargar los datos. Verifica tu hoja de cálculo.")
                 return
             
             analytics = FinancialAnalytics(raw_data, meta_config)
@@ -167,6 +230,7 @@ def main():
             st.error(f"Error crítico cargando datos: {e}")
             return
 
+    # --- DASHBOARD METRICS ---
     metrics = analytics.calculate_basic_metrics()
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Ingresos", f"${metrics['ingresos']:,.0f}")
@@ -176,6 +240,7 @@ def main():
 
     st.markdown("---")
 
+    # --- DIAGNÓSTICOS Y METAS ---
     c_diag1, c_diag2 = st.columns([1, 2])
     
     with c_diag1:
@@ -208,7 +273,7 @@ def main():
             """, unsafe_allow_html=True)
             
         elif target <= 1:
-            st.info("🎯 **Meta no configurada.** Puedes definir una en la hoja 'Borrador_Finanzas' (ej: 'META: Auto, 5000, 20-12-2026').")
+            st.info("🎯 **Meta no configurada.** Puedes definir una en la hoja 'Borrador_Finanzas'.")
             
         else:
             st.progress(progreso, text=f"🎯 Meta: {nombre_meta} | ${capital_actual:,.0f} / ${target:,.0f}")
@@ -220,6 +285,7 @@ def main():
 
     st.markdown("---")
 
+    # --- PESTAÑAS PRINCIPALES ---
     tab1, tab2, tab3 = st.tabs(["📊 Análisis Visual", "📋 Tablas de Control", "📝 Historial Transacciones"])
 
     with tab1:

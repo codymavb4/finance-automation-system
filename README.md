@@ -1,18 +1,20 @@
 # 📊 EconoTotal v3.6 - Sistema de Automatización Financiera
 
-**EconoTotal** es un sistema inteligente que automatiza el seguimiento de tus finanzas personales y empresariales. Olvídate de categorizar gastos manualmente en Excel; escribe lo que gastaste en lenguaje natural y deja que el robot haga el resto.
+**EconoTotal** es un sistema inteligente que automatiza el seguimiento de tus finanzas personales y empresariales. Olvídate de categorizar gastos manualmente en Excel; escribe lo que gastaste en lenguaje natural y deja que EconoTotal haga el resto.
 
-![Dashboard Preview](https://via.placeholder.com/800x400.png?text=Dashboard+EconoTotal+Preview)
-
+![alt text](../Capturas_Streamlit/Dashboard1.png)
+![alt text](../Capturas_Streamlit/AnalisisVisual.png)
+![alt text](../Capturas_Streamlit/TablaControl.png)
+![alt text](../Capturas_Streamlit/HistorialTransacciones.png)
 ---
 
 ## 🚀 Características Principales
 
 *   **💬 Input Natural:** Escribe gastos como si chatearas (ej: *"Cena con amigos 15000"*). El sistema detecta fecha, monto y concepto automáticamente.
-*   **🧠 Categorización IA:** Clasificación automática de gastos (Supermercado, Servicios, Impuestos, Inversiones, etc.) basada en palabras clave inteligentes.
+*   **🧠 Potenciado por Google Gemini:** Utilizamos IA Generativa de última generación para entender el contexto de tus gastos, detectar anomalías y categorizar con precisión humana (Supermercado, Ocio, Servicios, etc.).
 *   **🎯 Metas Dinámicas:** Configura objetivos financieros (ej: "Viaje a Japón") y sigue tu progreso en tiempo real con barras de estado y cálculos de superávit.
 *   **🌙 Dark Mode:** Dashboard visual profesional, optimizado para bajo consumo visual y alta legibilidad.
-*   **🛡️ Multi-Tenancy Seguro:** Sistema robusto que permite múltiples usuarios con total aislamiento de datos y privacidad.
+*   **🛡️ Multi-Tenancy Seguro:** Arquitectura diseñada para múltiples usuarios con aislamiento total de datos mediante Google Sheets privados.
 
 ---
 
@@ -20,7 +22,7 @@
 
 El sistema opera en un ciclo de 3 pasos simples:
 
-### 1. Registra (Google Sheets)
+### 1. El Borrador (Google Sheets)
 En tu hoja de cálculo asignada, ve a la pestaña **`Borrador_Finanzas`** y escribe tus movimientos libremente:
 
 > *   Sueldo Enero 500.000
@@ -28,10 +30,10 @@ En tu hoja de cálculo asignada, ve a la pestaña **`Borrador_Finanzas`** y escr
 > *   Uber a casa 3.500
 > *   **META: Auto Nuevo, 8000000, 2026-12-01**
 
-### 2. Procesa (Automático)
+### 2. El Procesador (Google Gemini)
 Todas las noches a la **00:00**, nuestro **Bot Financiero** se despierta, lee tu borrador, limpia los datos, categoriza cada gasto y lo guarda en tu base de datos histórica segura. ¡Tu borrador quedará limpio para el día siguiente!
 
-### 3. Visualiza (Web App)
+### 3. El Panel de Control (Web App)
 Accede a tu Dashboard privado para ver métricas en tiempo real:
 *   KPIs de Salud Financiera.
 *   Gráficos de evolución mensual.
@@ -45,15 +47,11 @@ Accede a tu Dashboard privado para ver métricas en tiempo real:
 Si deseas desplegar tu propia instancia de EconoTotal:
 
 1.  **Clonar Repositorio:**
-    ```bash
     git clone https://github.com/tu-usuario/econo-total.git
     cd econo-total
-    ```
 
 2.  **Instalar Dependencias:**
-    ```bash
     pip install -r requirements.txt
-    ```
 
 3.  **Configuración:**
     *   Crea un proyecto en Google Cloud Platform y habilita la API de Google Sheets.
@@ -61,9 +59,7 @@ Si deseas desplegar tu propia instancia de EconoTotal:
     *   Crea un archivo `.env` (ver `.env.example`) o configura los Secrets en tu entorno de despliegue.
 
 4.  **Ejecutar Localmente:**
-    ```bash
     streamlit run src/ui/web_app.py
-    ```
 
 ---
 
@@ -76,4 +72,4 @@ EconoTotal v3.6 implementa una arquitectura **Zero Trust**:
 
 ---
 
-*Desarrollado con ❤️ y Python por Juan Ignacio.*
+*Desarrollado con ❤️ y Python por Juan Tech.*
