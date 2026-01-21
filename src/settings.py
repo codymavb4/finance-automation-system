@@ -94,17 +94,19 @@ class Settings:
                     self.SHEET_NAME = None 
                     self.CONFIG_SOURCE = f"Cloud Block ({user_email})"
             else:
-                self.SHEET_NAME = None 
-                self.CONFIG_SOURCE = "Cloud Block (No User)"
-        
-        # C) LOCAL MODE: .env
-        elif os.path.exists(".env") and os.getenv("SHEET_NAME"):
-            self.SHEET_NAME = os.getenv("SHEET_NAME")
-            self.CONFIG_SOURCE = "Local .env"
-            
-        else:
-            self.SHEET_NAME = None
-            self.CONFIG_SOURCE = "None (Default)"
+                # Si hay secrets pero no user_email (ej: script local), NO bloqueamos.
+                # Dejamos que pase al check de .env
+                pass
+
+        # C) LOCAL MODE: .env (Solo si aún no se definió)
+        if not self.SHEET_NAME:
+            if os.path.exists(".env") and os.getenv("SHEET_NAME"):
+                self.SHEET_NAME = os.getenv("SHEET_NAME")
+                self.CONFIG_SOURCE = "Local .env"
+            elif not has_secrets:
+                # Solo si no hay secrets y tampoco .env
+                self.SHEET_NAME = None
+                self.CONFIG_SOURCE = "None (Default)"
 
         # --- CARGA DE CREDENCIALES ---
         self.creds_dict = None
