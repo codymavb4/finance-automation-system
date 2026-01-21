@@ -341,11 +341,11 @@ def main():
         st.subheader("Historial Completo")
         raw_tx = analytics.get_recent_transactions(500)
         st.dataframe(
-            raw_tx, 
+            raw_tx.style.format({"Monto": lambda x: f"-${abs(x):.2f}" if x < 0 else f"${x:.2f}"}), 
             use_container_width=True, 
             hide_index=True,
             column_config={
-                "Monto": st.column_config.NumberColumn(format="$%.2f"),
+                "Monto": st.column_config.NumberColumn(label="Monto"),
                 "Fecha_Movimiento": st.column_config.DateColumn(format="DD/MM/YYYY")
             }
         )
