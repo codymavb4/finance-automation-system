@@ -80,12 +80,12 @@ class TransactionProcessor:
                         if explicit_rate and explicit_rate > 0:
                             cotizacion_compra = float(explicit_rate)
                         else:
-                            # Buscar en API según el tipo solicitado (default blue)
+                            # Buscar en API según el tipo solicitado (default oficial)
                             # Mapeamos 'blue', 'mep', 'oficial' a las keys del servicio
-                            # rate_type puede venir como 'blue', 'mep', 'oficial'
-                            # El servicio usa: 'blue', 'bolsa' (mep), 'oficial'
+                            # rate_type puede venir como 'blue', 'mep', 'oficial', 'generic'
                             api_key_map = {'mep': 'bolsa', 'oficial': 'oficial', 'blue': 'blue'}
-                            target_api_key = api_key_map.get(str(rate_type).lower(), 'blue')
+                            # CHANGE: Default fallback is now 'oficial' as requested
+                            target_api_key = api_key_map.get(str(rate_type).lower(), 'oficial')
                             
                             cotizacion_compra = self.dolar_service.get_rate(target_api_key, "venta")
                             if cotizacion_compra <= 0: cotizacion_compra = 1.0 # Safety fallback
