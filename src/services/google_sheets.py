@@ -53,6 +53,7 @@ class GoogleSheetClient:
         ws.clear()
         ws.update(values=[["DATA PROCESADA - Pegar nuevos datos aquí..."]], range_name='A1')
 
+    def get_historical_data(self) -> List[dict]:
         ws = self.get_worksheet("Base_Datos_Historica")
         # Use get_all_values and manual parsing to avoid "duplicate header" errors 
         # from gspread when there are empty columns.
