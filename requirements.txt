@@ -7,3 +7,5 @@ plotly
 streamlit
 google-generativeai
 requests
+altair<5
+firebase-admin
