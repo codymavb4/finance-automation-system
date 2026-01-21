@@ -278,7 +278,7 @@ def main():
             st.info("🎯 **Meta no configurada.** Puedes definir una en la hoja 'Borrador_Finanzas'.")
             
         else:
-            st.markdown(f"🎯 Meta: {nombre_meta} | ${capital_actual:,.0f} / :green[${target:,.0f}]")
+            st.markdown(f"🎯 Meta: {nombre_meta} | \${capital_actual:,.0f} / <span style='background-color:rgba(0, 200, 83, 0.2); color:#00c853; padding:2px 6px; border-radius:4px;'>\${target:,.0f}</span>", unsafe_allow_html=True)
             st.progress(progreso)
             
             m1, m2, m3 = st.columns(3)
