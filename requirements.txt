@@ -9,3 +9,4 @@ requests
 firebase-admin
 streamlit>=1.40.0
 altair
+matplotlib
