@@ -22,7 +22,17 @@ class GoogleSheetClient:
 
     def get_worksheet(self, name: str, rows: int = 100, cols: int = 5) -> gspread.Worksheet:
         try:
-            return self.sh.worksheet(name)
+            ws = self.sh.worksheet(name)
+            # Check schema compliance for V3.7
+            if name == "Base_Datos_Historica":
+                headers = ws.row_values(1)
+                expected_headers = ['Fecha_Registro', 'Fecha_Movimiento', 'Descripción', 'Categoría', 'Monto', 'Mes_Año', 'Tipo_Activo', 'Cantidad_Activo', 'Cotizacion_Compra']
+                
+                # If 'Tipo_Activo' is missing, it's an old schema. Update headers.
+                # Use strict check or just check length/existence
+                if "Tipo_Activo" not in headers:
+                    ws.update(values=[expected_headers], range_name='A1')
+            return ws
         except gspread.exceptions.WorksheetNotFound:
             ws = self.sh.add_worksheet(name, rows, cols)
             if name == "Borrador_Finanzas":
