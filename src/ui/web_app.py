@@ -24,6 +24,8 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
+
+
 # --- ESTILOS CSS ---
 st.markdown("""
 <style>
