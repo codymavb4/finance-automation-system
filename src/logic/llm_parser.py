@@ -83,3 +83,45 @@ class LLMTransactionParser:
     
     def is_active(self) -> bool:
         return bool(self.api_key)
+
+    def parse_goals(self, raw_rows: List[str]) -> List[Dict[str, Any]]:
+        if not self.api_key or not raw_rows:
+            return []
+
+        prompt = f"""
+        Rol: Eres un Asistente Financiero experto.
+        Tu tarea es extraer METAS FINANCIERAS de textos informales.
+        
+        INPUT:
+        {json.dumps(raw_rows, indent=2)}
+
+        REGLAS:
+        1. Identifica el OBJETIVO (qué quiere comprar/hacer).
+        2. Identifica el MONTO TOTAL (el valor objetivo).
+        3. Identifica la FECHA OBJETIVO (cuándo quiere lograrlo).
+           - Si dice "fin de año", asume 31/12 del año actual (o sig si estamos cerca).
+           - Si dice "enero 2026", asume fin de mes o día 1, formato YYYY-MM-DD.
+           - Si no hay fecha, deja string vacío "".
+
+        OUTPUT JSON OBLIGATORIO:
+        Un array de objetos con:
+        - "nombre": string (ej: "Viaje Disney")
+        - "monto": number (ej: 5000)
+        - "fecha": string (YYYY-MM-DD)
+
+        Ejemplo Output:
+        [ {{ "nombre": "Cambiar Auto", "monto": 15000000, "fecha": "2026-06-30" }} ]
+        """
+
+        try:
+            response = self.model.generate_content(
+                prompt,
+                generation_config=genai.GenerationConfig(
+                    response_mime_type="application/json"
+                )
+            )
+            parsed_data = json.loads(response.text)
+            return parsed_data if isinstance(parsed_data, list) else []
+        except Exception as e:
+            print(f"(!) Error Gemini Goals: {e}")
+            return []

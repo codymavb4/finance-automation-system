@@ -108,7 +108,7 @@ class Settings:
 
         # --- CARGA DE CREDENCIALES ---
         self.creds_dict = None
-        self.GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+        self.GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
         
         if os.getenv("GCP_SERVICE_ACCOUNT_JSON"):
             try:

@@ -14,6 +14,7 @@ class TransactionProcessor:
         clean_rows: List[List[Any]] = []
         metas: List[List[Any]] = []
         rows_for_llm = []
+        goals_for_llm = []
 
         for row in raw_rows:
             if not any(row): continue
@@ -21,9 +22,10 @@ class TransactionProcessor:
             row_str = str(row).upper()
             first_cell = str(row[0]).upper()
 
-            if "META:" in row_str:
-                meta = self._extract_meta(row)
-                if meta: metas.append(meta)
+            # 🧠 Nueva Lógica Inteligente para Metas
+            if "META" in row_str:
+                text_content = " ".join([str(cell) for cell in row if cell])
+                goals_for_llm.append(text_content)
                 continue 
             
             if "PEGAR AQUÍ" in first_cell or "DATA PROCESADA" in first_cell: 
@@ -33,6 +35,7 @@ class TransactionProcessor:
             if text_content.strip():
                 rows_for_llm.append(text_content)
 
+        # --- 1. PROCESAR GASTOS (Normal) ---
         ai_results = []
         if rows_for_llm:
             try:
@@ -63,6 +66,19 @@ class TransactionProcessor:
                     clean_rows.append(row_output)
                 except Exception as e:
                     print(f"❌ Error row: {res} - {e}")
+
+        # --- 2. PROCESAR METAS (Inteligente) ---
+        if goals_for_llm and self.llm_parser.is_active():
+             print(f"[INFO] Analizando {len(goals_for_llm)} metas con IA...")
+             parsed_goals = self.llm_parser.parse_goals(goals_for_llm)
+             
+             for g in parsed_goals:
+                 # [nombre, monto, fecha]
+                 metas.append([
+                     g.get("nombre", "Meta"),
+                     g.get("monto", 0),
+                     g.get("fecha", "")
+                 ])
 
         return clean_rows, metas
 
