@@ -278,7 +278,8 @@ def main():
             st.info("🎯 **Meta no configurada.** Puedes definir una en la hoja 'Borrador_Finanzas'.")
             
         else:
-            st.progress(progreso, text=f"🎯 Meta: {nombre_meta} | ${capital_actual:,.0f} / :green[${target:,.0f}]")
+            st.markdown(f"🎯 Meta: {nombre_meta} | ${capital_actual:,.0f} / :green[${target:,.0f}]")
+            st.progress(progreso)
             
             m1, m2, m3 = st.columns(3)
             m1.caption(f"💰 **Faltan:** ${meta_data['monto_faltante']:,.0f}")
