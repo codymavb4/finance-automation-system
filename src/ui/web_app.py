@@ -180,6 +180,10 @@ def login_screen():
                         st.error("❌ Contraseña incorrecta.")
                     elif "EMAIL_NOT_FOUND" in err_msg:
                         st.error("❌ Email no registrado.")
+                    elif "MISSING_PASSWORD" in err_msg:
+                        st.error("⚠️ Ingresar contraseña")
+                    elif "INVALID_LOGIN_CREDENTIALS" in err_msg:
+                        st.error("❌ Mail o contraseña incorrecta, intente nuevamente")
                     else:
                         st.error(f"Error de acceso: {err_msg}")
 
