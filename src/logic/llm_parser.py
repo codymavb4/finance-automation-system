@@ -40,6 +40,7 @@ class LLMTransactionParser:
            - "1 palo" = 1000000.
            - "5 gambas" = 500.
            - Si dice "20 USD a 980", el gasto real es en pesos (20 * 980), calcula el total.
+           - **IMPORTANTE:** Si dice "Dolar" a secas (sin "Blue", "MEP", "Turista"), asume **Dolar Oficial** (`rate_type: "oficial"`).
         
         2. **Categorización Inteligente (Prioridad Máxima):**
            - NO uses "Varios" a menos que sea realmente imposible de clasificar.
