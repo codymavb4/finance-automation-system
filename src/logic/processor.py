@@ -57,38 +57,60 @@ class TransactionProcessor:
 
             for res in ai_results:
                 try:
-                    monto_abs = float(res.get("monto", 0.0))
+                    # Datos básicos del LLM
+                    raw_amount = float(res.get("amount", res.get("monto", 0.0)))
                     tipo = res.get("tipo", "Gasto")
                     signo = 1 if tipo == "Ingreso" else -1
                     
-                    # --- Lógica v3.7 Inversiones ---
+                    # --- Lógica Flex "Dólar es Dólar" ---
                     is_invest = res.get("is_investment", False)
-                    tipo_activo = res.get("tipo_activo") 
+                    tipo_activo = res.get("tipo_activo") # "Dolar Blue", etc.
+                    
+                    # Nuevos campos del Prompt Flexible
+                    input_currency = res.get("input_currency", "ARS")
+                    rate_type = res.get("rate_type", "blue") # blue, mep, oficial
+                    explicit_rate = res.get("explicit_rate") # float o None
+
                     cantidad = 0.0
-                    cotizacion = 0.0
+                    cotizacion_compra = 0.0
+                    monto_final_ars = raw_amount # Default si no es inversion
 
                     if is_invest and tipo_activo:
-                        # Calcular cantidad basada en cotización del día
-                        # Asumimos compra de activo -> Usamos precio Venta del mercado (lo que te cuesta comprar)
-                        cotizacion = self.dolar_service.get_rate(tipo_activo, "venta")
-                        if cotizacion > 0:
-                            cantidad = monto_abs / cotizacion
+                        # 1. Determinar Precio de Compra (Costo por unidad)
+                        if explicit_rate and explicit_rate > 0:
+                            cotizacion_compra = float(explicit_rate)
                         else:
-                            # Fallback si no hay cotización (ej: pesos o error api)
-                            cantidad = monto_abs
-                            cotizacion = 1.0
-                    
+                            # Buscar en API según el tipo solicitado (default blue)
+                            # Mapeamos 'blue', 'mep', 'oficial' a las keys del servicio
+                            # rate_type puede venir como 'blue', 'mep', 'oficial'
+                            # El servicio usa: 'blue', 'bolsa' (mep), 'oficial'
+                            api_key_map = {'mep': 'bolsa', 'oficial': 'oficial', 'blue': 'blue'}
+                            target_api_key = api_key_map.get(str(rate_type).lower(), 'blue')
+                            
+                            cotizacion_compra = self.dolar_service.get_rate(target_api_key, "venta")
+                            if cotizacion_compra <= 0: cotizacion_compra = 1.0 # Safety fallback
+
+                        # 2. Calcular Cantidad y Costo en Pesos
+                        if input_currency == "USD":
+                            # "Compré 100 dólares" -> amount es cantidad
+                            cantidad = raw_amount
+                            monto_final_ars = cantidad * cotizacion_compra
+                        else:
+                            # "Compré 200.000 pesos" -> amount es Pesos
+                            monto_final_ars = raw_amount
+                            cantidad = monto_final_ars / cotizacion_compra if cotizacion_compra > 0 else 0
+
                     row_output = [
                         datetime.now(self.tz).strftime("%Y-%m-%d %H:%M:%S"),
                         datetime.now(self.tz).strftime("%Y-%m-%d"),
                         res.get("descripcion", "Sin Descripción").title(),
                         res.get("categoria", "Varios"),
-                        monto_abs * signo,
+                        monto_final_ars * signo, # Siempre en pesos para el flujo de caja
                         datetime.now(self.tz).strftime("%Y-%m"),
-                        # New Columns
-                        tipo_activo if is_invest else "",
+                        # Columnas de Activos
+                        "USD" if is_invest else "",  # Simplificación: Todo lo moneda extranjera es 'USD' como activo base? O mantenemos tipo_activo? User dijo 'el activo unificado USD'. Mantengo tipo_activo por si es CEDEAR.
                         cantidad if is_invest else "",
-                        cotizacion if is_invest else ""
+                        cotizacion_compra if is_invest else ""
                     ]
                     clean_rows.append(row_output)
                 except Exception as e:

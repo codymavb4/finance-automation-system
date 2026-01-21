@@ -48,22 +48,24 @@ class LLMTransactionParser:
            - Marcas conocidas: Analiza qué venden (Adidas -> Ropa, Shell -> Transporte/Combustible).
 
         3. **Formato de Salida:**
-           - "descripcion": Texto limpio, breve, Title Case. Elimina montos y palabras funcionales del texto original.
-           - "monto": Número flotante positivo (el signo lo decide el procesador, dame siempre el valor absoluto).
+           - "descripcion": Texto limpio, breve, Title Case. Elimina montos y palabras funcionales.
            - "categoria": Exactamente una de la lista provista.
            - "tipo": "Ingreso" o "Gasto".
-           - "is_investment": Boolean (true si es compra de Activos: Dolar, Cedears, Plazo Fijo, Crypto).
-           - "tipo_activo": String o null. Valores válidos: "Dolar Blue", "Dolar MEP", "Dolar Oficial", "Plazo Fijo", "CEDEAR", "Crypto", "Acciones". Si no es inversión, null.
-           - "moneda_origen": "ARS" o "USD".
+           - "is_investment": Boolean (true si es compra de Activos: Dolar, Cedears, Crypto).
+           - "tipo_activo": String o null. Valores: "Dolar Blue", "Dolar MEP", "Dolar Oficial", "CEDEAR", "Crypto".
+           - "input_currency": "USD" o "ARS".
+           - "amount": Número flotante (el valor numérico que dijo el usuario).
+           - "rate_type": "blue", "mep", "oficial" (o null).
+           - "explicit_rate": Número flotante (si especificó cotización, sino null).
 
         ### INPUT (Raw Data):
         {json.dumps(raw_rows, indent=2)}
 
         ### OUTPUT (JSON ONLY):
-        Devuelve puramente un Array de Objetos JSON. Sin markdown, sin explicaciones.
-        Ejemplo: [
-            {{ "descripcion": "Coto Compra Semanal", "monto": 45000.50, "categoria": "Supermercado", "tipo": "Gasto", "is_investment": false, "tipo_activo": null, "moneda_origen": "ARS" }},
-            {{ "descripcion": "Compra Dolar Blue", "monto": 20000.00, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "tipo_activo": "Dolar Blue", "moneda_origen": "ARS" }}
+        Devuelve puramente un Array de Objetos JSON. Ejemplo:
+        [
+            {{ "descripcion": "Compra Usd Ahorro", "amount": 100, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "tipo_activo": "Dolar Blue", "input_currency": "USD", "rate_type": "blue", "explicit_rate": null }},
+            {{ "descripcion": "Compra Oficial", "amount": 20000, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "tipo_activo": "Dolar Oficial", "input_currency": "ARS", "rate_type": "oficial", "explicit_rate": 1470 }}
         ]
         """
 

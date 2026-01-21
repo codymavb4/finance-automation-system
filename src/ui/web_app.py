@@ -427,10 +427,14 @@ def main():
             col_w1.metric("Capital Invertido", f"${total_invested:,.0f}")
             
             start_delta = total_current_val - total_invested
-            col_w2.metric("Valor de Mercado", f"${total_current_val:,.0f}", delta=f"${start_delta:,.0f}")
+            col_w2.metric("Valor de Mercado (Real)", f"${total_current_val:,.0f}", delta=f"${start_delta:,.0f}")
+
+            # Calcular Valor Oficial (según pedido específico)
+            rate_oficial = dolar_srv.get_official_sell()
+            total_usd_holding = sum(d['cantidad'] for a, d in assets_agg.items() if 'USD' in str(a).upper() or 'DOLAR' in str(a).upper())
+            val_oficial = total_usd_holding * rate_oficial
             
-            perf_total = (start_delta / total_invested * 100) if total_invested else 0
-            col_w3.metric("Rendimiento Total", f"{perf_total:.2f}%", delta_color="normal" if start_delta >= 0 else "inverse")
+            col_w3.metric("Valor Oficial (ARS)", f"${val_oficial:,.0f}", help=f"Cotización Oficial: ${rate_oficial:,.2f}")
             
             st.divider()
             
