@@ -53,9 +53,28 @@ class GoogleSheetClient:
         ws.clear()
         ws.update(values=[["DATA PROCESADA - Pegar nuevos datos aquí..."]], range_name='A1')
 
-    def get_historical_data(self) -> List[dict]:
         ws = self.get_worksheet("Base_Datos_Historica")
-        return ws.get_all_records()
+        # Use get_all_values and manual parsing to avoid "duplicate header" errors 
+        # from gspread when there are empty columns.
+        data = ws.get_all_values()
+        if not data:
+            return []
+            
+        headers = data[0]
+        # Identify valid headers (ignore empty strings)
+        valid_indices = {i: h.strip() for i, h in enumerate(headers) if h.strip()}
+        
+        results = []
+        for row in data[1:]:
+            item = {}
+            # Map only valid columns
+            for i, key in valid_indices.items():
+                # Safe access in case row is shorter than header length
+                val = row[i] if i < len(row) else ""
+                item[key] = val
+            results.append(item)
+            
+        return results
 
     def get_meta_memory(self) -> List[List[str]]:
         try:
