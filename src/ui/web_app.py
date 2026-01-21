@@ -386,12 +386,21 @@ def main():
             from src.services.dolar_api import DolarMarketService
             dolar_srv = DolarMarketService()
             
+            # --- TICKER DE COTIZACIONES ---
+            st.markdown("### 💵 Cotizaciones de Mercado (Referencia)")
+            c_tick1, c_tick2, c_tick3, c_tick4 = st.columns(4)
+            c_tick1.metric("Dolar Blue (Compra)", f"${dolar_srv.get_rate('blue', 'compra'):,.2f}")
+            c_tick2.metric("Dolar Oficial (Venta)", f"${dolar_srv.get_rate('oficial', 'venta'):,.2f}")
+            c_tick3.metric("Dolar MEP (Venta)", f"${dolar_srv.get_rate('mep', 'venta'):,.2f}")
+            c_tick4.metric("Dolar CCL (Venta)", f"${dolar_srv.get_rate('ccl', 'venta'):,.2f}")
+            st.divider()
+
             portfolio_data = []
             total_invested = 0
             total_current_val = 0
             
             # Loading placeholder
-            with st.spinner("Consultando cotizaciones de mercado en tiempo real..."):
+            with st.spinner("Calculando valorizaciones..."):
                 for asset, data in assets_agg.items():
                     qty = data['cantidad']
                     cost_basis = data['costo_ars']
@@ -431,28 +440,42 @@ def main():
             col_w1.metric("Capital Invertido", f"${total_invested:,.0f}")
             
             start_delta = total_current_val - total_invested
-            col_w2.metric("Valor de Mercado (Real)", f"${total_current_val:,.0f}", delta=f"${start_delta:,.0f}")
+            # Hack simple para formato currency: Streamlit maneja floats en delta con flecha automatica
+            # y colores standard (Verde sube, Rojo baja).
+            # Para texto custom, usamos delta como string.
+            
+            col_w2.metric("Valor de Mercado (Real)", f"${total_current_val:,.0f}", delta=start_delta, delta_color="normal")
 
             # Calcular Valor Oficial (según pedido específico)
             rate_oficial = dolar_srv.get_official_sell()
             total_usd_holding = sum(d['cantidad'] for a, d in assets_agg.items() if 'USD' in str(a).upper() or 'DOLAR' in str(a).upper())
             val_oficial = total_usd_holding * rate_oficial
             
-            col_w3.metric("Valor Oficial (ARS)", f"${val_oficial:,.0f}", help=f"Cotización Oficial: ${rate_oficial:,.2f}")
+            col_w3.metric("Valor Oficial (ARS)", f"${val_oficial:,.0f}", help=f"Cotización Oficial Venta: ${rate_oficial:,.2f}")
             
             st.divider()
             
             # 4. Tabla Detallada
             df_portfolio = pd.DataFrame(portfolio_data)
+            
+            # Helper for currency formatting with negative sign before symbol
+            def fmt_currency(x):
+                s = f"${abs(x):,.0f}"
+                return f"-{s}" if x < 0 else s
+            
+            # Helper for tenencia (no trailing zeros)
+            def fmt_quantity(x):
+                return f"{x:g}"
+
             st.dataframe(
                 df_portfolio.style.format({
-                    "Tenencia": "{:.4f}",
+                    "Tenencia": fmt_quantity,
                     "Precio Mercado": "${:,.2f}",
                     "Valor Actual": "${:,.0f}",
                     "Costo Orig.": "${:,.0f}",
-                    "Rendimiento ($)": "${:,.0f}",
+                    "Rendimiento ($)": fmt_currency,
                     "Rendimiento (%)": "{:.2%}"
-                }).background_gradient(subset=["Rendimiento ($)"], cmap="RdYlGn", vmin=-50000, vmax=50000), # Gradiente suave
+                }).background_gradient(subset=["Rendimiento ($)"], cmap="RdYlGn", vmin=-50000, vmax=50000), 
                 use_container_width=True,
                 hide_index=True
             )
