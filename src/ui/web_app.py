@@ -289,7 +289,7 @@ def main():
     st.markdown("---")
 
     # --- PESTAÑAS PRINCIPALES ---
-    tab1, tab2, tab3 = st.tabs(["📊 Análisis Visual", "📋 Tablas de Control", "📝 Historial Transacciones"])
+    tab1, tab2, tab3, tab4 = st.tabs(["📊 Análisis Visual", "📋 Tablas de Control", "📝 Historial Transacciones", "💎 Patrimonio"])
 
     with tab1:
         c_chart1, c_chart2 = st.columns(2)
@@ -350,6 +350,104 @@ def main():
                 "Fecha_Movimiento": st.column_config.DateColumn(format="DD/MM/YYYY")
             }
         )
+    
+    with tab4:
+        st.subheader("Gestión de Patrimonio e Inversiones")
+        
+        # 1. Procesar datos de Inversiones desde raw_data
+        # raw_data es list[dict]. Filtramos donde Tipo_Activo no sea vacío
+        assets_agg = {} # { 'Dolar Blue': {'cantidad': 0, 'costo_ars': 0} }
+        
+        for row in raw_data:
+            t_activo = row.get("Tipo_Activo", "")
+            if t_activo:
+                try:
+                    cant = float(str(row.get("Cantidad_Activo", 0)).replace(',','.'))
+                    # Monto es negativo en gastos/inversiones en la DB usualmente, pero chequeamos signo
+                    # En procesador: monto_abs * signo. Si es inversion (gasto), el monto es negativo.
+                    costo = abs(float(str(row.get("Monto", 0)))) 
+                    
+                    if t_activo not in assets_agg:
+                        assets_agg[t_activo] = {'cantidad': 0.0, 'costo_ars': 0.0}
+                    
+                    assets_agg[t_activo]['cantidad'] += cant
+                    assets_agg[t_activo]['costo_ars'] += costo
+                except:
+                    continue
+        
+        if not assets_agg:
+            st.info("No se detectaron activos en tu portafolio aún.")
+        else:
+            # 2. Obtener cotizaciones en vivo
+            from src.services.dolar_api import DolarMarketService
+            dolar_srv = DolarMarketService()
+            
+            portfolio_data = []
+            total_invested = 0
+            total_current_val = 0
+            
+            # Loading placeholder
+            with st.spinner("Consultando cotizaciones de mercado en tiempo real..."):
+                for asset, data in assets_agg.items():
+                    qty = data['cantidad']
+                    cost_basis = data['costo_ars']
+                    
+                    # Intentar obtener cotización actual (Venta = Valor de mercado si liquido)
+                    # Mapeo simple: si es CEDEAR o Acciones, hoy usamos Dolar CCL como proxy dummy o Blue
+                    # Idealmente si es "Dolar Blue", usamos Blue Compra (puntas: Banco Compra = Lo que recibo)
+                    market_rate = dolar_srv.get_rate(asset, "compra") 
+                    
+                    # Si devuelve 0 (ej: activo desconocido o pesos), fallback a 1 o precio costo promedio
+                    if market_rate == 0:
+                         # Fallback inteligente: si no hay cotización, asumimos que vale lo mismo (mantenemos valor libros)
+                         # O si es Plazo Fijo, podríamos proyectar (pero v1 simple)
+                         current_val = cost_basis 
+                         market_rate = cost_basis / qty if qty else 0
+                    else:
+                        current_val = qty * market_rate
+                    
+                    diff = current_val - cost_basis
+                    perf_pct = (diff / cost_basis) * 100 if cost_basis > 0 else 0
+                    
+                    total_invested += cost_basis
+                    total_current_val += current_val
+                    
+                    portfolio_data.append({
+                        "Activo": asset,
+                        "Tenencia": qty,
+                        "Precio Mercado": market_rate,
+                        "Valor Actual": current_val,
+                        "Costo Orig.": cost_basis,
+                        "Rendimiento ($)": diff,
+                        "Rendimiento (%)": perf_pct / 100 # Para dar formato %
+                    })
+            
+            # 3. Mostrar Métricas Totales
+            col_w1, col_w2, col_w3 = st.columns(3)
+            col_w1.metric("Capital Invertido", f"${total_invested:,.0f}")
+            
+            start_delta = total_current_val - total_invested
+            col_w2.metric("Valor de Mercado", f"${total_current_val:,.0f}", delta=f"${start_delta:,.0f}")
+            
+            perf_total = (start_delta / total_invested * 100) if total_invested else 0
+            col_w3.metric("Rendimiento Total", f"{perf_total:.2f}%", delta_color="normal" if start_delta >= 0 else "inverse")
+            
+            st.divider()
+            
+            # 4. Tabla Detallada
+            df_portfolio = pd.DataFrame(portfolio_data)
+            st.dataframe(
+                df_portfolio.style.format({
+                    "Tenencia": "{:.4f}",
+                    "Precio Mercado": "${:,.2f}",
+                    "Valor Actual": "${:,.0f}",
+                    "Costo Orig.": "${:,.0f}",
+                    "Rendimiento ($)": "${:,.0f}",
+                    "Rendimiento (%)": "{:.2%}"
+                }).background_gradient(subset=["Rendimiento ($)"], cmap="RdYlGn", vmin=-50000, vmax=50000), # Gradiente suave
+                use_container_width=True,
+                hide_index=True
+            )
 
     st.markdown(render_footer(), unsafe_allow_html=True)
 

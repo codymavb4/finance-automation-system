@@ -52,13 +52,19 @@ class LLMTransactionParser:
            - "monto": Número flotante positivo (el signo lo decide el procesador, dame siempre el valor absoluto).
            - "categoria": Exactamente una de la lista provista.
            - "tipo": "Ingreso" o "Gasto".
+           - "is_investment": Boolean (true si es compra de Activos: Dolar, Cedears, Plazo Fijo, Crypto).
+           - "tipo_activo": String o null. Valores válidos: "Dolar Blue", "Dolar MEP", "Dolar Oficial", "Plazo Fijo", "CEDEAR", "Crypto", "Acciones". Si no es inversión, null.
+           - "moneda_origen": "ARS" o "USD".
 
         ### INPUT (Raw Data):
         {json.dumps(raw_rows, indent=2)}
 
         ### OUTPUT (JSON ONLY):
         Devuelve puramente un Array de Objetos JSON. Sin markdown, sin explicaciones.
-        Ejemplo: [{{ "descripcion": "Coto Compra Semanal", "monto": 45000.50, "categoria": "Supermercado", "tipo": "Gasto" }}]
+        Ejemplo: [
+            {{ "descripcion": "Coto Compra Semanal", "monto": 45000.50, "categoria": "Supermercado", "tipo": "Gasto", "is_investment": false, "tipo_activo": null, "moneda_origen": "ARS" }},
+            {{ "descripcion": "Compra Dolar Blue", "monto": 20000.00, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "tipo_activo": "Dolar Blue", "moneda_origen": "ARS" }}
+        ]
         """
 
         try:

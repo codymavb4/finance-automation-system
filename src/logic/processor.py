@@ -3,12 +3,14 @@ import re
 from typing import List, Any, Optional, Tuple, Dict
 from src.logic.llm_parser import LLMTransactionParser
 import dateparser
+from src.services.dolar_api import DolarMarketService
 
 class TransactionProcessor:
     def __init__(self, config):
         self.config = config
         self.tz = config.TIMEZONE
         self.llm_parser = LLMTransactionParser(config)
+        self.dolar_service = DolarMarketService()
 
     def process_batch(self, raw_rows: List[List[Any]]) -> Tuple[List[List[Any]], List[List[Any]]]:
         clean_rows: List[List[Any]] = []
@@ -55,13 +57,38 @@ class TransactionProcessor:
 
             for res in ai_results:
                 try:
+                    monto_abs = float(res.get("monto", 0.0))
+                    tipo = res.get("tipo", "Gasto")
+                    signo = 1 if tipo == "Ingreso" else -1
+                    
+                    # --- Lógica v3.7 Inversiones ---
+                    is_invest = res.get("is_investment", False)
+                    tipo_activo = res.get("tipo_activo") 
+                    cantidad = 0.0
+                    cotizacion = 0.0
+
+                    if is_invest and tipo_activo:
+                        # Calcular cantidad basada en cotización del día
+                        # Asumimos compra de activo -> Usamos precio Venta del mercado (lo que te cuesta comprar)
+                        cotizacion = self.dolar_service.get_rate(tipo_activo, "venta")
+                        if cotizacion > 0:
+                            cantidad = monto_abs / cotizacion
+                        else:
+                            # Fallback si no hay cotización (ej: pesos o error api)
+                            cantidad = monto_abs
+                            cotizacion = 1.0
+                    
                     row_output = [
                         datetime.now(self.tz).strftime("%Y-%m-%d %H:%M:%S"),
                         datetime.now(self.tz).strftime("%Y-%m-%d"),
                         res.get("descripcion", "Sin Descripción").title(),
                         res.get("categoria", "Varios"),
-                        float(res.get("monto", 0.0)) * (1 if res.get("tipo") == "Ingreso" else -1),
-                        datetime.now(self.tz).strftime("%Y-%m")
+                        monto_abs * signo,
+                        datetime.now(self.tz).strftime("%Y-%m"),
+                        # New Columns
+                        tipo_activo if is_invest else "",
+                        cantidad if is_invest else "",
+                        cotizacion if is_invest else ""
                     ]
                     clean_rows.append(row_output)
                 except Exception as e:

@@ -28,7 +28,8 @@ class GoogleSheetClient:
             if name == "Borrador_Finanzas":
                 ws.update(values=[["Pegar aquí datos (ej: 'META: Disney, 5000' o gastos normales)"]], range_name='A1')
             elif name == "Base_Datos_Historica":
-                ws.update(values=[['Fecha_Registro', 'Fecha_Movimiento', 'Descripción', 'Categoría', 'Monto', 'Mes_Año']], range_name='A1')
+                # v3.7 Schema Update: Added Asset Tracking Columns
+                ws.update(values=[['Fecha_Registro', 'Fecha_Movimiento', 'Descripción', 'Categoría', 'Monto', 'Mes_Año', 'Tipo_Activo', 'Cantidad_Activo', 'Cotizacion_Compra']], range_name='A1')
             return ws
 
     def read_borrador(self) -> tuple[gspread.Worksheet, List[List[Any]]]:
