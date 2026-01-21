@@ -4,8 +4,8 @@ python-dotenv
 dateparser
 pytz
 plotly
-streamlit
 google-generativeai
 requests
-altair<5
 firebase-admin
+streamlit>=1.40.0
+altair
