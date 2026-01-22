@@ -97,9 +97,13 @@ class LLMTransactionParser:
         if not self.api_key or not raw_rows:
             return []
 
+        current_date_str = datetime.now().strftime("%Y-%m-%d")
+        
         prompt = f"""
         Rol: Eres un Asistente Financiero experto.
         Tu tarea es extraer METAS FINANCIERAS de textos informales.
+        
+        CONTEXTO TEMPORAL: Hoy es {current_date_str}.
         
         INPUT:
         {json.dumps(raw_rows, indent=2)}
@@ -108,8 +112,11 @@ class LLMTransactionParser:
         1. Identifica el OBJETIVO (qué quiere comprar/hacer).
         2. Identifica el MONTO TOTAL (el valor objetivo).
         3. Identifica la FECHA OBJETIVO (cuándo quiere lograrlo).
-           - Si dice "fin de año", asume 31/12 del año actual (o sig si estamos cerca).
-           - Si dice "enero 2026", asume fin de mes o día 1, formato YYYY-MM-DD.
+           - 🔥 REGLA DE ORO DE FECHAS:
+             * Si menciona "Diciembre", "Navidad", "fin de año" SIN AÑO, asume el año actual ({current_date_str[:4]}).
+             * SOLO SI la fecha resultante ya pasó hoy ({current_date_str}), entonces usa el AÑO SIGUIENTE.
+             * JAMÁS devuelvas una fecha del pasado (ej: 2024 si estamos en 2026).
+           - Si dice "enero 2027", respeta el año.
            - Si no hay fecha, deja string vacío "".
 
         OUTPUT JSON OBLIGATORIO:
