@@ -24,7 +24,36 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# ... (omitted styles)
+# --- ESTILOS CSS ---
+st.markdown("""
+<style>
+    div[data-testid="stMetric"] {
+        background-color: #262730;
+        border: 1px solid #3d3d3d;
+        padding: 15px;
+        border-radius: 10px;
+        box-shadow: 2px 2px 5px rgba(0,0,0,0.3);
+    }
+    .success-box {
+        background-color: #d4edda;
+        color: #155724;
+        padding: 15px;
+        border-radius: 10px;
+        border: 1px solid #c3e6cb;
+        text-align: center;
+        font-weight: bold;
+    }
+    .block-container {
+        padding-top: 2rem;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# --- FUNCIONES AUXILIARES DE UI ---
+def get_img_as_base64(file_path):
+    with open(file_path, "rb") as f:
+        data = f.read()
+    return base64.b64encode(data).decode()
 
 def render_header():
     logo_path = os.path.join(root_path, "src", "assets", "logo_v2.jpg")
