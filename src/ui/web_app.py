@@ -138,62 +138,135 @@ def login_screen():
                 st.rerun()
 
     # --- FLUJO 2: LOGIN NORMAL ---
+    # --- FLUJO 2: LOGIN / REGISTRO ---
     else:
         st.markdown(f"""
         <div style="background-color: #2b0c0e; color: #e6a5ac; padding: 15px; border-radius: 8px; border: 1px solid #5c1e23; margin-bottom: 20px; font-size: 0.9rem; display: flex; align-items: center;">
             <span style="font-size: 1.5rem; margin-right: 15px;">🔒</span>
             <div>
                 <strong>Acceso Seguro</strong><br>
-                Ingresa tus credenciales de EconoTotal.
+                Ingresa tus credenciales o crea una cuenta nueva.
             </div>
         </div>
         """, unsafe_allow_html=True)
 
-        with st.form("auth_form"):
-            col_log1, col_log2 = st.columns(2)
-            with col_log1:
-                email_input = st.text_input("📧 Email:", placeholder="usuario@gmail.com").strip().lower()
-            with col_log2:
-                password_input = st.text_input("🔑 Contraseña:", type="password")
-            
-            submitted = st.form_submit_button("🔓 Iniciar Sesión", use_container_width=True)
-            
-            if submitted:
-                # 1. Verificar Autenticación (Firebase)
-                result = auth.login(email_input, password_input)
+        tab_login, tab_signup = st.tabs(["🔓 Iniciar Sesión", "✨ Crear Cuenta"])
+
+        # --- TAB DE INICIO DE SESIÓN ---
+        with tab_login:
+            with st.form("auth_form"):
+                col_log1, col_log2 = st.columns(2)
+                with col_log1:
+                    email_input = st.text_input("📧 Email:", placeholder="usuario@gmail.com").strip().lower()
+                with col_log2:
+                    password_input = st.text_input("🔑 Contraseña:", type="password")
                 
-                if result["success"]:
-                    # 2. Verificar Autorización (¿Tiene este email una hoja asignada?)
-                    # (Esto sigue dependiendo de secrets.toml para mapear email -> hoja)
-                    if "clients" in st.secrets and email_input in st.secrets["clients"]:
-                        st.success("✅ Credenciales válidas. Ingresando...")
+                submitted = st.form_submit_button("Entrar", use_container_width=True)
+                
+                if submitted:
+                    result = auth.login(email_input, password_input)
+                    
+                    if result["success"]:
+                        st.success("✅ ¡Bienvenido!")
                         st.session_state['authenticated'] = True
                         st.session_state['user_email'] = email_input
-                        st.session_state['sheet_id'] = st.secrets["clients"][email_input]
+                        
+                        # Verificar si es usuario Premium (tiene hoja asignada)
+                        if "clients" in st.secrets and email_input in st.secrets["clients"]:
+                            st.session_state['sheet_id'] = st.secrets["clients"][email_input]
+                            st.session_state['is_premium'] = True
+                        else:
+                            # Usuario Freemium / Pendiente
+                            st.session_state['sheet_id'] = None
+                            st.session_state['is_premium'] = False
+                        
                         time.sleep(1)
                         st.rerun()
                     else:
-                         # Fallback if clients section is missing or user not found there but found in firebase
-                         st.error(f"⛔ Tu usuario existe en Firebase pero no tiene una hoja asignada en secrets.toml. Contacta al administrador.")
-                else:
-                    err_msg = result["error"]
-                    if "INVALID_PASSWORD" in err_msg:
-                        st.error("❌ Contraseña incorrecta.")
-                    elif "EMAIL_NOT_FOUND" in err_msg:
-                        st.error("❌ Email no registrado.")
-                    elif "MISSING_PASSWORD" in err_msg:
-                        st.error("⚠️ Ingresar contraseña")
-                    elif "INVALID_LOGIN_CREDENTIALS" in err_msg:
-                        st.error("❌ Mail o contraseña incorrecta, intente nuevamente")
-                    else:
-                        st.error(f"Error de acceso: {err_msg}")
+                        err_msg = result["error"]
+                        if "INVALID_PASSWORD" in err_msg:
+                            st.error("❌ Contraseña incorrecta.")
+                        elif "EMAIL_NOT_FOUND" in err_msg:
+                            st.error("❌ Usuario no encontrado. Ve a la pestaña 'Crear Cuenta'.")
+                        elif "MISSING_PASSWORD" in err_msg:
+                            st.error("⚠️ Ingresa tu contraseña.")
+                        elif "TOO_MANY_ATTEMPTS_TRY_LATER" in err_msg:
+                            st.error("⏳ Muchos intentos fallidos. Intenta más tarde.")
+                        elif "INVALID_LOGIN_CREDENTIALS" in err_msg:
+                            st.error("❌ Mail o contraseña incorrecta.")
+                        else:
+                            st.error(f"Error: {err_msg}")
 
-        # Botón para activar el modo "Olvidé contraseña"
-        if st.button("¿Olvidaste tu contraseña?", type="secondary"):
-            st.session_state["show_reset_flow"] = True
-            st.rerun()
+            # Link Olvidé Contraseña (Fuera del form)
+            if st.button("¿Olvidaste tu contraseña?", type="secondary"):
+                st.session_state["show_reset_flow"] = True
+                st.rerun()
+
+        # --- TAB DE REGISTRO ---
+        with tab_signup:
+            with st.form("signup_form"):
+                st.write("Crea tu cuenta por primera vez:")
+                col_s1, col_s2 = st.columns(2)
+                with col_s1:
+                    new_email = st.text_input("Email Nuevo:", placeholder="tucorreo@ejemplo.com").strip().lower()
+                new_pass = st.text_input("Crear Contraseña:", type="password", help="Mínimo 6 caracteres")
+                if st.form_submit_button("Crear Cuenta", use_container_width=True):
+                    # 1. Validación Básica
+                    if len(new_pass) < 6:
+                        st.error("⚠️ La contraseña debe tener al menos 6 caracteres.")
+                    else:
+                        # 2. Creación en Firebase (Abierto - Freemium)
+                        res_reg = auth.sign_up(new_email, new_pass)
+                        if res_reg["success"]:
+                            st.success("✅ ¡Cuenta creada! Ya puedes iniciar sesión.")
+                            st.info("ℹ️ Tu cuenta inicia en modo 'Activación Pendiente'.")
+                            st.balloons()
+                        else:
+                            err_reg = res_reg["error"]
+                            if "EMAIL_EXISTS" in err_reg:
+                                st.error("⚠️ Este correo ya tiene cuenta. Intenta iniciar sesión o recuperar contraseña.")
+                            else:
+                                st.error(f"Error al crear cuenta: {err_reg}")
 
     st.markdown(render_footer(), unsafe_allow_html=True)
+
+# --- PANTALLA DE ACTIVACIÓN (SOFT-LOCK) ---
+def render_activation_screen():
+    st.markdown(render_header(), unsafe_allow_html=True)
+    st.markdown("---")
+    
+    st.warning("⚠️ Activación Pendiente")
+    
+    st.markdown(f"""
+    ### ¡Hola, {st.session_state['user_email']}! 👋
+    
+    Tu cuenta ha sido registrada correctamente en nuestro sistema. 
+    Para acceder a tu **Dashboard Privado** y comenzar a automatizar tus finanzas, necesitas una **Suscripción Activa**.
+    
+    **¿Qué incluye el Plan Premium?**
+    *   ✅ Hoja de Cálculo Privada de Google (Encriptada).
+    *   ✅ Procesamiento diario con IA (Gemini 2.0).
+    *   ✅ Valuación de Activos en Tiempo Real.
+    *   ✅ Soporte Prioritario.
+    
+    **Pasos para activar:**
+    1.  Realiza el pago/suscripción.
+    2.  Envíanos el comprobante por WhatsApp.
+    3.  Te asignaremos tu Hoja Personal y te avisaremos cuando estés listo.
+    """)
+    
+    st.markdown("""
+    <a href="https://wa.me/5493512663665?text=Hola,%20quiero%20activar%20mi%20cuenta%20EconoTotal:%20NUEVO_USUARIO" target="_blank">
+        <button style="background-color:#25D366; color:white; border:none; padding:10px 20px; border-radius:5px; font-weight:bold; cursor:pointer; font-size:16px;">
+            💬 Activar por WhatsApp
+        </button>
+    </a>
+    <br><br>
+    """, unsafe_allow_html=True)
+
+    if st.button("Cerrar Sesión"):
+        st.session_state.clear()
+        st.rerun()
 
 # --- MAIN APP ---
 def main():
@@ -208,9 +281,19 @@ def main():
 
     # --- ZONA PRIVADA (SOLO USUARIOS LOGUEADOS) ---
     
+    # 3. Soft-Lock: Si está autenticado pero NO tiene hoja asignada (Freemium)
+    if not st.session_state.get('sheet_id'):
+        render_activation_screen()
+        st.stop()
+
     # Barra Lateral con Info de Usuario y Logout
     with st.sidebar:
         st.info(f"👤 Usuario: **{st.session_state['user_email']}**")
+        if st.session_state.get('is_premium'):
+            st.caption("✨ Plan: Premium")
+        else:
+            st.caption("🆓 Plan: Free")
+            
         if st.button("🔄 Recargar Datos", use_container_width=True):
             st.cache_data.clear()
             st.rerun()
