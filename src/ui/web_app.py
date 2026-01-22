@@ -124,29 +124,11 @@ def load_data(sheet_name):
     
     try:
         raw_data = client.get_historical_data()
-        
-        # DEBUG: Get all worksheet names
-        sheet_names = [ws.title for ws in client.sh.worksheets()]
-        
-        # DEBUG: Dump App_Config content
-        try:
-             ws_conf = client.get_worksheet("App_Config")
-             full_config_dump = ws_conf.get_all_values()
-        except:
-             full_config_dump = "Error reading App_Config"
-
-        # AUTO-KILL DASHBOARD (Ghostbuster)
-        try:
-            dashboard_ws = client.sh.worksheet("Dashboard")
-            client.sh.del_worksheet(dashboard_ws)
-            sheet_names.append("(Dashboard DELETED by System)")
-        except:
-            pass
-        
-        return raw_data, full_config_dump, client.sh.id, sheet_names
+        meta_config = client.get_meta_memory()
+        return raw_data, meta_config
     except Exception as e:
         print(f"Error loading data: {e}")
-        return [], None, None, []
+        return [], []
 
 # --- PANTALLA DE LOGIN CON FIREBASE ---
 def login_screen():
@@ -370,13 +352,11 @@ def main():
 
     # Header Principal
     st.markdown(render_header(), unsafe_allow_html=True)
-    st.markdown("---")
-
     # Carga de Datos usando el ID de la sesión
     with st.spinner(f"Sincronizando datos de {st.session_state['user_email']}..."):
         try:
             # Usamos el ID guardado en sesión
-            raw_data, meta_dump, real_sheet_id, sheet_names = load_data(st.session_state['sheet_id'])
+            raw_data, meta_config = load_data(st.session_state['sheet_id'])
             
             if raw_data is None: # Only error on None (failure), allow [] (empty sheet)
                 st.error("No se pudieron cargar los datos. Verifica conexión o permisos.")
@@ -386,8 +366,7 @@ def main():
             if not raw_data:
                 st.info("ℹ️ Tu base de datos está vacía. Comienza agregando movimientos.")
             
-            # Pasamos un dummy a analytics para que no rompa, nosotros miramos el dump
-            analytics = FinancialAnalytics(raw_data, [])
+            analytics = FinancialAnalytics(raw_data, meta_config)
             
         except Exception as e:
             st.error(f"Error crítico cargando datos: {e}")
@@ -415,13 +394,10 @@ def main():
         if status == "SALUDABLE":
             st.success(msg)
         else:
-            st.warning(msg)
+            st.warning(msg) 
         
-        # DEBUG META
-        st.write("debug meta_dump (FULL):", meta_dump)
-        st.caption(f"Config Name: {st.session_state.get('sheet_id')}")
-        st.caption(f"Real Sheet ID: {real_sheet_id}")
-        st.write("📂 Hojas detectadas:", sheet_names)
+        # Eliminar Debug Prints para Prod
+        # st.write("debug meta...", analytics.meta_config)
 
     with c_diag2:
         capital_actual = metrics['ahorro'] + metrics['balance'] 
