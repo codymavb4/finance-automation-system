@@ -93,10 +93,13 @@ def load_data(sheet_name):
     
     client = GoogleSheetClient(conf)
     
-    raw_data = client.get_historical_data()
-    meta_config = client.get_meta_memory()
-    
-    return raw_data, meta_config
+    try:
+        raw_data = client.get_historical_data()
+        meta_config = client.get_meta_memory()
+        return raw_data, meta_config
+    except Exception as e:
+        print(f"Error loading data: {e}")
+        return [], None
 
 # --- PANTALLA DE LOGIN CON FIREBASE ---
 def login_screen():
@@ -232,9 +235,13 @@ def main():
             # Usamos el ID guardado en sesión
             raw_data, meta_config = load_data(st.session_state['sheet_id'])
             
-            if not raw_data:
-                st.error("No se pudieron cargar los datos. Verifica tu hoja de cálculo.")
+            if raw_data is None: # Only error on None (failure), allow [] (empty sheet)
+                st.error("No se pudieron cargar los datos. Verifica conexión o permisos.")
                 return
+            
+            # If empty list, we continue (Analytics handles empty DF)
+            if not raw_data:
+                st.info("ℹ️ Tu base de datos está vacía. Comienza agregando movimientos.")
             
             analytics = FinancialAnalytics(raw_data, meta_config)
             
