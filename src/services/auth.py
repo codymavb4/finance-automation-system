@@ -31,7 +31,7 @@ class FirebaseAuth:
             error_msg = response.json().get("error", {}).get("message", "Unknown error")
             return {"success": False, "error": error_msg}
 
-    def sign_up(self, email, password):
+    def register_user(self, email, password):
         """Registra un nuevo usuario en Firebase."""
         if not self.api_key:
              return {"success": False, "error": "FIREBASE_API_KEY missing."}

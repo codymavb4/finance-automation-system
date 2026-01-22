@@ -18,7 +18,7 @@ from src.services.auth import FirebaseAuth
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
-    page_title="EconoTotal v3.7.1",
+    page_title="EconoTotal App",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="collapsed"
@@ -216,7 +216,7 @@ def login_screen():
                         st.error("⚠️ La contraseña debe tener al menos 6 caracteres.")
                     else:
                         # 2. Creación en Firebase (Abierto - Freemium)
-                        res_reg = auth.sign_up(new_email, new_pass)
+                        res_reg = auth.register_user(new_email, new_pass)
                         if res_reg["success"]:
                             st.success("✅ ¡Cuenta creada! Ya puedes iniciar sesión.")
                             st.info("ℹ️ Tu cuenta inicia en modo 'Activación Pendiente'.")
