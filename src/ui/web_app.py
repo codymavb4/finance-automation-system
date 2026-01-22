@@ -14,7 +14,38 @@ sys.path.insert(0, root_path)
 from src.settings import Settings
 from src.services.google_sheets import GoogleSheetClient
 from src.logic.analytics import FinancialAnalytics
-from src.services.auth import FirebaseAuth
+from src.settings import Settings
+from src.services.google_sheets import GoogleSheetClient
+from src.logic.analytics import FinancialAnalytics
+from src.services.authentication import FirebaseAuth
+
+# ...
+
+# --- PANTALLA DE LOGIN CON FIREBASE ---
+def login_screen():
+    st.markdown(render_header(), unsafe_allow_html=True)
+    st.markdown("---")
+    
+    # Inicializar el servicio de Auth
+    auth = FirebaseAuth()
+
+# ...
+
+    # --- TAB DE REGISTRO ---
+    with tab_signup:
+        with st.form("signup_form"):
+            st.write("Crea tu cuenta por primera vez:")
+            col_s1, col_s2 = st.columns(2)
+            with col_s1:
+                new_email = st.text_input("Email Nuevo:", placeholder="tucorreo@ejemplo.com").strip().lower()
+            new_pass = st.text_input("Crear Contraseña:", type="password", help="Mínimo 6 caracteres")
+            if st.form_submit_button("Crear Cuenta", use_container_width=True):
+                # 1. Validación Básica
+                if len(new_pass) < 6:
+                    st.error("⚠️ La contraseña debe tener al menos 6 caracteres.")
+                else:
+                    # 2. Creación en Firebase (Abierto - Freemium)
+                    res_reg = auth.register_user(new_email, new_pass)
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
