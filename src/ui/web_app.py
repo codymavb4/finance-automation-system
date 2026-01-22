@@ -125,10 +125,10 @@ def load_data(sheet_name):
     try:
         raw_data = client.get_historical_data()
         meta_config = client.get_meta_memory()
-        return raw_data, meta_config
+        return raw_data, meta_config, client.sh.id
     except Exception as e:
         print(f"Error loading data: {e}")
-        return [], None
+        return [], None, None
 
 # --- PANTALLA DE LOGIN CON FIREBASE ---
 def login_screen():
@@ -358,7 +358,7 @@ def main():
     with st.spinner(f"Sincronizando datos de {st.session_state['user_email']}..."):
         try:
             # Usamos el ID guardado en sesión
-            raw_data, meta_config = load_data(st.session_state['sheet_id'])
+            raw_data, meta_config, real_sheet_id = load_data(st.session_state['sheet_id'])
             
             if raw_data is None: # Only error on None (failure), allow [] (empty sheet)
                 st.error("No se pudieron cargar los datos. Verifica conexión o permisos.")
@@ -400,8 +400,8 @@ def main():
         
         # DEBUG META
         st.write("debug meta_config:", analytics.meta_config)
-        if hasattr(st.session_state, 'sheet_id'):
-             st.caption(f"Sheet ID: {st.session_state['sheet_id']}")
+        st.caption(f"Config Name: {st.session_state.get('sheet_id')}")
+        st.caption(f"Real Sheet ID: {real_sheet_id}")
 
     with c_diag2:
         capital_actual = metrics['ahorro'] + metrics['balance'] 
