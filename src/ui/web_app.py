@@ -211,6 +211,12 @@ def login_screen():
                     new_email = st.text_input("Email Nuevo:", placeholder="tucorreo@ejemplo.com").strip().lower()
                 new_pass = st.text_input("Crear Contraseña:", type="password", help="Mínimo 6 caracteres")
                 if st.form_submit_button("Crear Cuenta", use_container_width=True):
+                    # DEBUG: Introspección del objeto auth
+                    st.warning(f"DEBUG INFO: Módulos cargados en auth: {dir(auth)}")
+                    try:
+                        st.warning(f"DEBUG FILE: {auth.__module__}")
+                    except: pass
+                    
                     # 1. Validación Básica
                     if len(new_pass) < 6:
                         st.error("⚠️ La contraseña debe tener al menos 6 caracteres.")
