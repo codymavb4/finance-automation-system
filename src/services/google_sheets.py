@@ -90,8 +90,11 @@ class GoogleSheetClient:
     def get_meta_memory(self) -> List[List[str]]:
         try:
             ws = self.get_worksheet("App_Config")
-            return ws.get_values("A1:A3")
-        except:
+            data = ws.get_values("A1:A3")
+            print(f"DEBUG Meta Memory: {data}")
+            return data
+        except Exception as e:
+            print(f"DEBUG Meta Error: {e}")
             return []
 
     def batch_update(self, requests: List[dict]) -> None:

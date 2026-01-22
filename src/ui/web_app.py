@@ -49,7 +49,7 @@ def login_screen():
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
-    page_title="EconoTotal v3.7.4",
+    page_title="EconoTotal v3.7.3",
     page_icon="💰",
     layout="wide",
     initial_sidebar_state="collapsed"
@@ -397,6 +397,9 @@ def main():
             st.success(msg)
         else:
             st.warning(msg)
+        
+        # DEBUG META
+        st.write("debug meta_config:", analytics.meta_config)
 
     with c_diag2:
         capital_actual = metrics['ahorro'] + metrics['balance'] 
