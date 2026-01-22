@@ -388,11 +388,37 @@ def main():
             
             # --- TICKER DE COTIZACIONES ---
             st.markdown("### 💵 Cotizaciones de Mercado (Referencia)")
+            
+            # Helper para cards de cotización
+            def rate_card(label, buy, sell):
+                return f"""
+                <div style="background-color: #262730; border: 1px solid #3d3d3d; border-radius: 8px; padding: 12px; text-align: center; margin-bottom: 10px;">
+                    <div style="font-size: 1rem; color: #ddd; font-weight: bold; margin-bottom: 8px; border-bottom: 1px solid #444; padding-bottom: 4px;">{label}</div>
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <div style="text-align: center; flex: 1;">
+                            <span style="font-size: 0.75rem; color: #aaa; letter-spacing: 1px;">COMPRA</span><br>
+                            <span style="font-size: 1.2rem; color: #00cc96; font-weight: 600;">${buy:,.0f}</span>
+                        </div>
+                        <div style="border-left: 1px solid #444; height: 35px; margin: 0 5px;"></div>
+                        <div style="text-align: center; flex: 1;">
+                            <span style="font-size: 0.75rem; color: #aaa; letter-spacing: 1px;">VENTA</span><br>
+                            <span style="font-size: 1.2rem; color: #ef553b; font-weight: 600;">${sell:,.0f}</span>
+                        </div>
+                    </div>
+                </div>
+                """
+
             c_tick1, c_tick2, c_tick3, c_tick4 = st.columns(4)
-            c_tick1.metric("Dolar Blue (Compra)", f"${dolar_srv.get_rate('blue', 'compra'):,.2f}")
-            c_tick2.metric("Dolar Oficial (Venta)", f"${dolar_srv.get_rate('oficial', 'venta'):,.2f}")
-            c_tick3.metric("Dolar MEP (Venta)", f"${dolar_srv.get_rate('mep', 'venta'):,.2f}")
-            c_tick4.metric("Dolar CCL (Venta)", f"${dolar_srv.get_rate('ccl', 'venta'):,.2f}")
+            
+            with c_tick1:
+                st.markdown(rate_card("Dolar Blue", dolar_srv.get_rate('blue', 'compra'), dolar_srv.get_rate('blue', 'venta')), unsafe_allow_html=True)
+            with c_tick2:
+                st.markdown(rate_card("Dolar Oficial", dolar_srv.get_rate('oficial', 'compra'), dolar_srv.get_rate('oficial', 'venta')), unsafe_allow_html=True)
+            with c_tick3:
+                st.markdown(rate_card("Dolar MEP", dolar_srv.get_rate('mep', 'compra'), dolar_srv.get_rate('mep', 'venta')), unsafe_allow_html=True)
+            with c_tick4:
+                st.markdown(rate_card("Dolar CCL", dolar_srv.get_rate('ccl', 'compra'), dolar_srv.get_rate('ccl', 'venta')), unsafe_allow_html=True)
+            
             st.divider()
 
             portfolio_data = []
