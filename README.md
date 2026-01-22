@@ -13,6 +13,8 @@ Esta versión introduce un módulo completo de inversiones y patrimonio:
 *   **💱 Valuación en Tiempo Real:** Se conecta a la API de **DolarApi.com** para actualizar el valor de tu cartera al precio de venta actual (Blue, MEP, CCL, Cripto).
 *   **🔄 Recarga Manual:** Nuevo botón en la App para limpiar caché y recargar datos de la hoja instantáneamente.
 *   **📊 Tablero de Patrimonio:** Nueva pestaña dedicada para ver tu "Tenencia Real", valorizada en pesos al día de hoy, con indicadores de Ganancia/Pérdida.
+*   **🔓 Registro Abierto & Freemium:** Nuevo sistema de registro de cuentas con validación por "Activación Soft-Lock".
+*   **🔌 App_Config:** Nueva arquitectura de configuración que desacopla la lógica del backend de la visualización.
 
 ---
 
@@ -74,7 +76,7 @@ Si deseas desplegar tu propia instancia de EconoTotal:
 
 EconoTotal v3.7 implementa una arquitectura **Zero Trust**:
 *   **Aislamiento:** Cada cliente tiene su propia hoja de cálculo encriptada por Google.
-*   **Acceso:** El Dashboard valida tu identidad contra una lista blanca segura.
+*   **SaaS Freemium:** El acceso es público, pero la vinculación a una hoja de datos requiere activación administrativa (Soft-Lock), garantizando control total sobre quién consume recursos.
 *   **Sin Fugas:** La memoria de procesamiento es volátil; no guardamos tus datos bancarios en nuestros servidores, solo procesamos y devolvemos a tu hoja.
 
 ---

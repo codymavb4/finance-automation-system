@@ -52,9 +52,9 @@ class GoogleSheetClient:
     
     def write_meta(self, meta_data: List[Any]) -> None:
         try:
-            ws = self.get_worksheet("Dashboard")
+            ws = self.get_worksheet("App_Config")
         except:
-            ws = self.sh.add_worksheet("Dashboard", 100, 30)
+            ws = self.sh.add_worksheet("App_Config", 100, 30)
         
         data_to_write = [[str(x)] for x in meta_data]
         ws.update(values=data_to_write, range_name='Z1')
@@ -89,7 +89,7 @@ class GoogleSheetClient:
 
     def get_meta_memory(self) -> List[List[str]]:
         try:
-            ws = self.get_worksheet("Dashboard")
+            ws = self.get_worksheet("App_Config")
             return ws.get_values("Z1:Z3")
         except:
             return []

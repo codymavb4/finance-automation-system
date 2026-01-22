@@ -49,8 +49,8 @@ def login_screen():
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
-    page_title="EconoTotal App",
-    page_icon="📊",
+    page_title="EconoTotal v3.7.2",
+    page_icon="💰",
     layout="wide",
     initial_sidebar_state="collapsed"
 )
@@ -286,12 +286,19 @@ def render_activation_screen():
     3.  Te asignaremos tu Hoja Personal y te avisaremos cuando estés listo.
     """)
     
-    st.markdown("""
-    <a href="https://wa.me/5493512663665?text=Hola,%20quiero%20activar%20mi%20cuenta%20EconoTotal:%20NUEVO_USUARIO" target="_blank">
-        <button style="background-color:#25D366; color:white; border:none; padding:10px 20px; border-radius:5px; font-weight:bold; cursor:pointer; font-size:16px;">
-            💬 Activar por WhatsApp
-        </button>
-    </a>
+    import urllib.parse
+    email = st.session_state.get('user_email', 'Usuario')
+    msg = urllib.parse.quote(f"Hola! Quiero activar mi suscripción Premium en EconoTotal, mi mail es {email}.")
+    wa_link = f"https://wa.me/5493512663665?text={msg}"
+
+    st.markdown(f"""
+    <div style='text-align: center; margin-top: 20px;'>
+        <a href="{wa_link}" target="_blank">
+            <button style="background-color:#25D366; color:white; border:none; padding:12px 24px; border-radius:50px; font-weight:bold; cursor:pointer; font-size:18px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">
+                📲 Activar por WhatsApp
+            </button>
+        </a>
+    </div>
     <br><br>
     """, unsafe_allow_html=True)
 
@@ -301,6 +308,12 @@ def render_activation_screen():
 
 # --- MAIN APP ---
 def main():
+    # 0. Safety Check: API Key
+    if not st.secrets.get("FIREBASE_API_KEY") and not os.getenv("FIREBASE_API_KEY"):
+        st.error("🚨 Error Crítico: No se encontró `FIREBASE_API_KEY`.")
+        st.info("Por favor configura la clave en `.streamlit/secrets.toml` o variables de entorno.")
+        st.stop()
+
     # 1. Inicializar Estado de Sesión
     if 'authenticated' not in st.session_state:
         st.session_state['authenticated'] = False
