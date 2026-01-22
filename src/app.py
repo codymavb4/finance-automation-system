@@ -1,7 +1,6 @@
 from src.settings import Settings
 from src.services.google_sheets import GoogleSheetClient
 from src.logic.processor import TransactionProcessor
-# from src.logic.dashboard import DashboardBuilder
 
 class FinanceApp:
     # 🟢 NUEVO: Método Constructor para recibir la configuración manual
@@ -14,7 +13,7 @@ class FinanceApp:
             self.config = Settings()
 
     def run(self) -> None:
-        print("🚀 Iniciando Sistema V3.6 (Arquitectura Sólida)...")
+        print("🚀 Iniciando Sistema V3.7 (Arquitectura Sólida)...")
         
         # 1. Inicialización de Componentes
         # 🟢 CAMBIO: Usamos la config guardada en el __init__
@@ -22,7 +21,6 @@ class FinanceApp:
         
         sheets = GoogleSheetClient(conf)
         processor = TransactionProcessor(conf)
-        # dashboard = DashboardBuilder(sheets, conf)
 
         # 2. ETL (Extract, Transform, Load)
         ws_borr, raw_rows = sheets.read_borrador()
@@ -51,12 +49,8 @@ class FinanceApp:
             if clean_rows or metas:
                 sheets.clean_borrador(ws_borr)
         
-        # 3. Reporting (Regeneración Visual)
-        # DEPRECATED: El renderizado visual ahora se maneja vía Streamlit (Web App)
-        # if new_transactions_count > 0 or meta_para_guardar:
-        #     print("📊 Actualizando Dashboard...")
-        # else:
-        #      print("ℹ️ No hubo cambios, pero regenerando vistas por seguridad...")
+        # 3. Reporting (Integrado en Web App)
+        # La visualización se actualiza automáticamente en la próxima carga de Streamlit
 
         # Pasamos la nueva meta detectada (si existe) para actualización inmediata
         # dashboard.update_visuals(new_meta=meta_para_guardar)
