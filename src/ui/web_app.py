@@ -24,38 +24,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-
-
-# --- ESTILOS CSS ---
-st.markdown("""
-<style>
-    div[data-testid="stMetric"] {
-        background-color: #262730;
-        border: 1px solid #3d3d3d;
-        padding: 15px;
-        border-radius: 10px;
-        box-shadow: 2px 2px 5px rgba(0,0,0,0.3);
-    }
-    .success-box {
-        background-color: #d4edda;
-        color: #155724;
-        padding: 15px;
-        border-radius: 10px;
-        border: 1px solid #c3e6cb;
-        text-align: center;
-        font-weight: bold;
-    }
-    .block-container {
-        padding-top: 2rem;
-    }
-</style>
-""", unsafe_allow_html=True)
-
-# --- FUNCIONES AUXILIARES DE UI ---
-def get_img_as_base64(file_path):
-    with open(file_path, "rb") as f:
-        data = f.read()
-    return base64.b64encode(data).decode()
+# ... (omitted styles)
 
 def render_header():
     logo_path = os.path.join(root_path, "src", "assets", "logo_v2.jpg")
@@ -73,7 +42,7 @@ def render_header():
     return f"""
         <div style="margin-bottom: 20px;">
             <h1 style="margin: 0; font-size: 3rem; line-height: 1;">EconoTotal</h1>
-            <p style="margin: 0; color: #888; font-size: 1.1rem; font-weight: 500;">Dashboard Financiero {datetime.now().year}</p>
+            <p style="margin: 0; color: #888; font-size: 1.1rem; font-weight: 500;">Versión 3.7 - Dashboard Financiero {datetime.now().year}</p>
         </div>
     """
 
@@ -485,7 +454,7 @@ def main():
             # y colores standard (Verde sube, Rojo baja).
             # Para texto custom, usamos delta como string.
             
-            col_w2.metric("Valor de Mercado (Real)", f"${total_current_val:,.0f}", delta=start_delta, delta_color="normal")
+            col_w2.metric("Valor de Mercado (Real)", f"${total_current_val:,.0f}", delta=f"{start_delta:,.2f}", delta_color="normal")
 
             # Calcular Valor Oficial (según pedido específico)
             rate_oficial = dolar_srv.get_official_sell()
@@ -516,7 +485,7 @@ def main():
                     "Costo Orig.": "${:,.0f}",
                     "Rendimiento ($)": fmt_currency,
                     "Rendimiento (%)": "{:.2%}"
-                }).background_gradient(subset=["Rendimiento ($)"], cmap="RdYlGn", vmin=-50000, vmax=50000), 
+                }), 
                 use_container_width=True,
                 hide_index=True
             )
