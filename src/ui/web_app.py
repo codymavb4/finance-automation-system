@@ -18,7 +18,7 @@ from src.services.auth import FirebaseAuth
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
-    page_title="EconoTotal App",
+    page_title="EconoTotal v3.7.1",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="collapsed"
