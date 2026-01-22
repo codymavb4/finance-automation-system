@@ -31,6 +31,26 @@ class FirebaseAuth:
             error_msg = response.json().get("error", {}).get("message", "Unknown error")
             return {"success": False, "error": error_msg}
 
+    def sign_up(self, email, password):
+        """Registra un nuevo usuario en Firebase."""
+        if not self.api_key:
+             return {"success": False, "error": "FIREBASE_API_KEY missing."}
+        
+        url = f"https://identitytoolkit.googleapis.com/v1/accounts:signUp?key={self.api_key}"
+        payload = {
+            "email": email,
+            "password": password,
+            "returnSecureToken": True
+        }
+        
+        response = requests.post(url, json=payload)
+        
+        if response.status_code == 200:
+            return {"success": True, "data": response.json()}
+        else:
+            error_msg = response.json().get("error", {}).get("message", "Unknown error")
+            return {"success": False, "error": error_msg}
+
     def reset_password(self, email):
         """Envía un correo de recuperación de contraseña."""
         if not self.api_key:
