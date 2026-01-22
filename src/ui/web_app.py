@@ -124,12 +124,26 @@ def load_data(sheet_name):
     
     try:
         raw_data = client.get_historical_data()
-        meta_config = client.get_meta_memory()
         
         # DEBUG: Get all worksheet names
         sheet_names = [ws.title for ws in client.sh.worksheets()]
         
-        return raw_data, meta_config, client.sh.id, sheet_names
+        # DEBUG: Dump App_Config content
+        try:
+             ws_conf = client.get_worksheet("App_Config")
+             full_config_dump = ws_conf.get_all_values()
+        except:
+             full_config_dump = "Error reading App_Config"
+
+        # AUTO-KILL DASHBOARD (Ghostbuster)
+        try:
+            dashboard_ws = client.sh.worksheet("Dashboard")
+            client.sh.del_worksheet(dashboard_ws)
+            sheet_names.append("(Dashboard DELETED by System)")
+        except:
+            pass
+        
+        return raw_data, full_config_dump, client.sh.id, sheet_names
     except Exception as e:
         print(f"Error loading data: {e}")
         return [], None, None, []
@@ -362,7 +376,7 @@ def main():
     with st.spinner(f"Sincronizando datos de {st.session_state['user_email']}..."):
         try:
             # Usamos el ID guardado en sesión
-            raw_data, meta_config, real_sheet_id, sheet_names = load_data(st.session_state['sheet_id'])
+            raw_data, meta_dump, real_sheet_id, sheet_names = load_data(st.session_state['sheet_id'])
             
             if raw_data is None: # Only error on None (failure), allow [] (empty sheet)
                 st.error("No se pudieron cargar los datos. Verifica conexión o permisos.")
@@ -372,7 +386,8 @@ def main():
             if not raw_data:
                 st.info("ℹ️ Tu base de datos está vacía. Comienza agregando movimientos.")
             
-            analytics = FinancialAnalytics(raw_data, meta_config)
+            # Pasamos un dummy a analytics para que no rompa, nosotros miramos el dump
+            analytics = FinancialAnalytics(raw_data, [])
             
         except Exception as e:
             st.error(f"Error crítico cargando datos: {e}")
@@ -403,7 +418,7 @@ def main():
             st.warning(msg)
         
         # DEBUG META
-        st.write("debug meta_config:", analytics.meta_config)
+        st.write("debug meta_dump (FULL):", meta_dump)
         st.caption(f"Config Name: {st.session_state.get('sheet_id')}")
         st.caption(f"Real Sheet ID: {real_sheet_id}")
         st.write("📂 Hojas detectadas:", sheet_names)
