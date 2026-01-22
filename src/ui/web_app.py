@@ -210,7 +210,13 @@ def main():
     # Barra Lateral con Info de Usuario y Logout
     with st.sidebar:
         st.info(f"👤 Usuario: **{st.session_state['user_email']}**")
-        if st.button("cerrar Sesión", type="primary"):
+        if st.button("🔄 Recargar Datos", use_container_width=True):
+            st.cache_data.clear()
+            st.rerun()
+
+        st.divider()
+        
+        if st.button("Cerrar Sesión", type="primary", use_container_width=True):
             st.session_state['authenticated'] = False
             st.session_state['user_email'] = None
             st.session_state['sheet_id'] = None
