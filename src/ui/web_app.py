@@ -308,6 +308,8 @@ def main():
                 evo_melt = evo_df.melt(id_vars=['Mes'], value_vars=['Ingresos', 'Gastos'], var_name='Tipo', value_name='Monto')
                 fig_bar = px.bar(evo_melt, x='Mes', y='Monto', color='Tipo', barmode='group', title="Evolución Mensual",
                                  color_discrete_map={'Ingresos': '#00CC96', 'Gastos': '#EF553B'})
+                # Fix: Force categorical axis to prevent awkward time scaling with single points
+                fig_bar.update_xaxes(type='category')
                 st.plotly_chart(fig_bar, use_container_width=True)
 
     with tab2:
