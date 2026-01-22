@@ -57,7 +57,7 @@ class GoogleSheetClient:
             ws = self.sh.add_worksheet("App_Config", 100, 30)
         
         data_to_write = [[str(x)] for x in meta_data]
-        ws.update(values=data_to_write, range_name='Z1')
+        ws.update(values=data_to_write, range_name='A1')
 
     def clean_borrador(self, ws: gspread.Worksheet) -> None:
         ws.clear()
@@ -90,7 +90,7 @@ class GoogleSheetClient:
     def get_meta_memory(self) -> List[List[str]]:
         try:
             ws = self.get_worksheet("App_Config")
-            return ws.get_values("Z1:Z3")
+            return ws.get_values("A1:A3")
         except:
             return []
 
