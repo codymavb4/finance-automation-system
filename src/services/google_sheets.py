@@ -95,7 +95,7 @@ class GoogleSheetClient:
             return data
         except Exception as e:
             print(f"DEBUG Meta Error: {e}")
-            return []
+            return [[f"ERROR: {str(e)}"]]
 
     def batch_update(self, requests: List[dict]) -> None:
         if not requests: return

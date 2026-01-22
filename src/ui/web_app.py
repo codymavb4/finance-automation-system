@@ -400,6 +400,8 @@ def main():
         
         # DEBUG META
         st.write("debug meta_config:", analytics.meta_config)
+        if hasattr(st.session_state, 'sheet_id'):
+             st.caption(f"Sheet ID: {st.session_state['sheet_id']}")
 
     with c_diag2:
         capital_actual = metrics['ahorro'] + metrics['balance'] 
