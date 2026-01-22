@@ -13,8 +13,6 @@ def run_manual():
     try:
         # Al no pasar custom_config, FinanceApp carga Settings() que lee .env
         app = FinanceApp()
-        # Imprimir ID usado localmente
-        print(f"\n🔍 [DEBUG LOCAL] ID Hoja (Config): {app.config.SHEET_NAME}")
         app.run()
         print("\n✅ Proceso manual finalizado.")
     except Exception as e:

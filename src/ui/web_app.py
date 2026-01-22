@@ -115,7 +115,7 @@ def render_footer():
     """
 
 # --- GESTIÓN DE DATOS ---
-@st.cache_data(ttl=300, show_spinner=False)
+# @st.cache_data(ttl=300, show_spinner=False)
 def load_data(sheet_name): 
     conf = Settings()
     conf.SHEET_NAME = sheet_name 
