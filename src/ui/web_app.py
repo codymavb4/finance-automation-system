@@ -49,7 +49,7 @@ def login_screen():
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
-    page_title="EconoTotal v3.8.3",
+    page_title="EconoTotal",
     page_icon="💰",
     layout="wide",
     initial_sidebar_state="collapsed"
@@ -129,7 +129,6 @@ def load_data(sheet_name):
     except Exception as e:
         print(f"Error loading data: {e}")
         return [], []
-
 # --- PANTALLA DE LOGIN CON FIREBASE ---
 def login_screen():
     st.markdown(render_header(), unsafe_allow_html=True)
@@ -330,6 +329,12 @@ def main():
         render_activation_screen()
         st.stop()
 
+    # --- RENDER ADMIN PANEL IF ACTIVE ---
+    if st.session_state.get('show_admin_panel', False):
+        import src.ui.admin_panel as admin_module
+        admin_module.render_admin_panel()
+        st.stop() # Detenemos la ejecución para no mostrar el dashboard debajo
+
     # Barra Lateral con Info de Usuario y Logout
     with st.sidebar:
         st.info(f"👤 Usuario: **{st.session_state['user_email']}**")
@@ -338,6 +343,16 @@ def main():
         else:
             st.caption("🆓 Plan: Free")
             
+        # --- ADMIN LOGIN CHECK ---
+        admin_email = st.secrets.get("ADMIN_EMAIL", "").strip().lower()
+        user_email = st.session_state.get('user_email', '').strip().lower()
+        
+        if admin_email and (user_email == admin_email):
+            st.divider()
+            if st.button("⚙️ Panel de Admin", use_container_width=True):
+                st.session_state['show_admin_panel'] = True
+                st.rerun()
+
         if st.button("🔄 Recargar Datos", use_container_width=True):
             st.cache_data.clear()
             st.rerun()
@@ -348,6 +363,7 @@ def main():
             st.session_state['authenticated'] = False
             st.session_state['user_email'] = None
             st.session_state['sheet_id'] = None
+            st.session_state['show_admin_panel'] = False
             st.rerun()
 
     # Header Principal

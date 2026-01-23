@@ -80,16 +80,26 @@ class FinancialAnalytics:
         target_amount = 0.0
         target_date_obj = None
 
-        if self.meta_config and len(self.meta_config) >= 2:
+        if self.meta_config:
             try:
-                target_name = self.meta_config[0][0]
-                # Limpiar símbolos de moneda si existen
-                amount_str = str(self.meta_config[1][0]).replace('$','').replace(',','')
-                target_amount = float(amount_str)
+                # 🛡️ ROBUST PARSING: Flatten & Filter
+                # Convert list of lists (or sparse matrix) to single list of valid values
+                # Handles: [['A'], ['B']] OR [['A', 'B']] OR [['', '', 'A']]
+                flat_data = []
+                for row in self.meta_config:
+                    for cell in row:
+                        if cell and str(cell).strip():
+                            flat_data.append(str(cell).strip())
                 
-                if len(self.meta_config) > 2:
-                    date_str = self.meta_config[2][0]
-                    target_date_obj = pd.to_datetime(date_str).to_pydatetime()
+                if len(flat_data) >= 2:
+                    target_name = flat_data[0]
+                    # Limpiar símbolos de moneda
+                    amount_str = flat_data[1].replace('$','').replace(',','')
+                    target_amount = float(amount_str)
+                    
+                    if len(flat_data) > 2:
+                        date_str = flat_data[2]
+                        target_date_obj = pd.to_datetime(date_str).to_pydatetime()
             except Exception as e:
                 print(f"Error parsing meta config: {e}")
 
