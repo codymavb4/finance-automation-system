@@ -349,9 +349,18 @@ def main():
         
         if admin_email and (user_email == admin_email):
             st.divider()
+            st.success("✅ Admin Detectado") 
             if st.button("⚙️ Panel de Admin", use_container_width=True):
                 st.session_state['show_admin_panel'] = True
                 st.rerun()
+        else:
+            # DEBUG BLOCK
+            st.error("DEBUG INFO:")
+            st.write(f"Configurado (Secrets): {repr(admin_email)}")
+            st.write(f"Usuario Actual: {repr(user_email)}")
+            st.write(f"Iguales?: {admin_email == user_email}")
+            if not admin_email:
+                st.warning("⚠️ No se leyó ADMIN_EMAIL de secrets.toml")
 
         if st.button("🔄 Recargar Datos", use_container_width=True):
             st.cache_data.clear()
