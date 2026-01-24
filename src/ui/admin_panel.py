@@ -80,6 +80,32 @@ def render_admin_panel():
                 st.error(f"❌ Error al crear hoja: {resultado['error']}")
 
     st.divider()
+    
+    # --- SECCIÓN DE MANTENIMIENTO ---
+    from src.services.admin_service import listar_archivos_bot, eliminar_archivo_bot
+    
+    with st.expander("🗑️ Mantenimiento de Almacenamiento (Bot Drive)"):
+        st.warning("⚠️ CUIDADO: Estas acciones son irreversibles. Borra solo archivos antiguos o de prueba.")
+        if st.button("📂 Listar Archivos del Bot"):
+            files = listar_archivos_bot()
+            if files:
+                st.write(f"Encontrados {len(files)} archivos.")
+                for f in files:
+                    col_f1, col_f2, col_f3 = st.columns([3, 2, 1])
+                    col_f1.caption(f"📄 {f.get('name')} (ID: ...{f.get('id')[-6:]})")
+                    col_f2.caption(f"📅 {f.get('createdTime')}")
+                    
+                    if col_f3.button("🗑️ Eliminar", key=f"del_{f['id']}"):
+                        ok, msg = eliminar_archivo_bot(f['id'])
+                        if ok:
+                            st.success("Archivo eliminado.")
+                            st.rerun()
+                        else:
+                            st.error(f"Error: {msg}")
+            else:
+                st.info("No se encontraron archivos o el bot no tiene acceso de lista.")
+
+    st.divider()
     # Botón de Volver al Dashboard (Home)
     if st.button("⬅️ Volver al Dashboard"):
         st.session_state['show_admin_panel'] = False

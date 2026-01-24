@@ -41,8 +41,38 @@ def clonar_hoja_cliente(nombre_cliente, email_cliente, template_id):
             "url": new_sheet.url
         }
 
+
     except Exception as e:
         return {
             "success": False,
             "error": str(e)
         }
+
+def get_service_client():
+    """Helper para obtener cliente autenticado."""
+    creds_dict = dict(st.secrets["gcp_service_account"])
+    creds = Credentials.from_service_account_info(
+        creds_dict,
+        scopes=SCOPES
+    )
+    return gspread.authorize(creds)
+
+def listar_archivos_bot():
+    """Lista todos los archivos (spreadsheets) visibles para el bot."""
+    try:
+        client = get_service_client()
+        # list_spreadsheet_files devuelve una lista de diccionarios {id, name, createdTime, etc}
+        files = client.list_spreadsheet_files()
+        return files
+    except Exception as e:
+        print(f"Error listando archivos: {e}")
+        return []
+
+def eliminar_archivo_bot(file_id):
+    """Elimina permanentemente un archivo por ID."""
+    try:
+        client = get_service_client()
+        client.del_spreadsheet(file_id)
+        return True, "Eliminado correctamente"
+    except Exception as e:
+        return False, str(e)
