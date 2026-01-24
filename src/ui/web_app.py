@@ -347,6 +347,14 @@ def main():
         admin_email = st.secrets.get("ADMIN_EMAIL", "").strip().lower()
         user_email = st.session_state.get('user_email', '').strip().lower()
         
+        # --- DEBUG VISUAL ---
+        with st.expander("🕵️ Debug Admin", expanded=True):
+            st.write(f"**Config:** `{admin_email}`")
+            st.write(f"**Usuario:** `{user_email}`")
+            st.write(f"**Coincide:** `{admin_email == user_email}`")
+            st.write(f"**Secrets Keys:** `{list(st.secrets.keys())}`")
+        # --------------------
+
         if admin_email and (user_email == admin_email):
             st.divider()
             if st.button("⚙️ Panel de Admin", use_container_width=True):
