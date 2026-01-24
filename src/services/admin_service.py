@@ -58,7 +58,10 @@ def get_service_client():
     return gspread.authorize(creds)
 
 def listar_archivos_bot():
-    """Lista todos los archivos (spreadsheets) visibles para el bot."""
+    """
+    Lista todos los archivos (spreadsheets) visibles para el bot.
+    Used for storage maintenance.
+    """
     try:
         client = get_service_client()
         # list_spreadsheet_files devuelve una lista de diccionarios {id, name, createdTime, etc}

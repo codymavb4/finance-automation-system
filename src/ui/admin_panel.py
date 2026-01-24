@@ -8,7 +8,7 @@ root_path = os.path.abspath(os.path.join(current_dir, "../../"))
 if root_path not in sys.path:
     sys.path.insert(0, root_path)
 
-from src.services.admin_service import clonar_hoja_cliente
+from src.services.admin_service import clonar_hoja_cliente, listar_archivos_bot, eliminar_archivo_bot
 
 def render_admin_panel():
     # --- 🔒 SEGURIDAD: VERIFICACIÓN ADICIONAL (Opcional) ---
@@ -82,7 +82,6 @@ def render_admin_panel():
     st.divider()
     
     # --- SECCIÓN DE MANTENIMIENTO ---
-    from src.services.admin_service import listar_archivos_bot, eliminar_archivo_bot
     
     with st.expander("🗑️ Mantenimiento de Almacenamiento (Bot Drive)"):
         st.warning("⚠️ CUIDADO: Estas acciones son irreversibles. Borra solo archivos antiguos o de prueba.")
