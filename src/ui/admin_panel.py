@@ -8,6 +8,11 @@ root_path = os.path.abspath(os.path.join(current_dir, "../../"))
 if root_path not in sys.path:
     sys.path.insert(0, root_path)
 
+import importlib
+import src.services.admin_service
+# FORZAR RECARGA: Para evitar problemas de caché en Streamlit Cloud
+importlib.reload(src.services.admin_service)
+
 from src.services.admin_service import clonar_hoja_cliente, listar_archivos_bot, eliminar_archivo_bot
 
 def render_admin_panel():

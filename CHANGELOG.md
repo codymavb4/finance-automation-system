@@ -12,5 +12,6 @@
 - Reverted `secrets.toml` to use top-level keys for Admin config to resolve loading consistency issues.
 - Added hardcoded fallback for `TEMPLATE_ID` in `admin_panel.py` to bypass secrets loading failures.
 - Added **Maintenance Section** in Admin Panel to list and delete files owned by the Bot Service Account (Fixes Drive Quota Exceeded error).
-- Resolved `ImportError` by updating module docstrings and enforcing clean top-level imports.
+- Resolved `ImportError` by strictly enforcing module reload via `importlib` in `admin_panel.py`.
+- Fixed `SyntaxWarning` in `web_app.py` by using raw strings for escaped characters.
 - Fixed `NameError` crash by restoring missing `user_email` variable definition.
