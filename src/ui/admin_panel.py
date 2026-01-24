@@ -29,9 +29,13 @@ def render_admin_panel():
             email = st.text_input("Email GMAIL del Cliente", placeholder="cliente@gmail.com")
         
         # ID de tu Hoja Maestra
-        default_template = st.secrets.get("TEMPLATE_ID", "")
+        # ID de tu Hoja Maestra
+        # Try finding in [admin] section first, then legacy top-level
+        admin_cfg = st.secrets.get("admin", {})
+        default_template = admin_cfg.get("template_id", st.secrets.get("TEMPLATE_ID", ""))
+        
         if not default_template:
-             st.warning("⚠️ Falta configurar TEMPLATE_ID en secrets.toml")
+             st.warning("⚠️ Falta configurar TEMPLATE_ID en secrets.toml (sección [admin])")
 
         # Input oculto o readonly si ya está en secrets
         template_id_input = st.text_input("ID Plantilla Maestra", value=default_template, type="password")

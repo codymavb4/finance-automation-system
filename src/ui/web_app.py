@@ -344,16 +344,21 @@ def main():
             st.caption("🆓 Plan: Free")
             
         # --- ADMIN LOGIN CHECK ---
-        admin_email = st.secrets.get("ADMIN_EMAIL", "").strip().lower()
-        user_email = st.session_state.get('user_email', '').strip().lower()
+        # --- ADMIN LOGIN CHECK ---
+        # 1. Try structured section [admin]
+        admin_cfg = st.secrets.get("admin", {})
+        admin_email = admin_cfg.get("email", "").strip().lower()
         
-        # --- DEBUG VISUAL ---
-        with st.expander("🕵️ Debug Admin", expanded=True):
-            st.write(f"**Config:** `{admin_email}`")
-            st.write(f"**Usuario:** `{user_email}`")
-            st.write(f"**Coincide:** `{admin_email == user_email}`")
-            st.write(f"**Secrets Keys:** `{list(st.secrets.keys())}`")
-        # --------------------
+        # 2. Fallback to top-level (legacy)
+        if not admin_email:
+            admin_email = st.secrets.get("ADMIN_EMAIL", "").strip().lower()
+
+        # 3. Hardcoded Fallback (Fail-safe for owner)
+        if not admin_email:
+             # Si falla la lectura de secretos, permitimos al super-admin por defecto
+             default_admin = "fgarciaarbe1973@gmail.com"
+             if user_email == default_admin:
+                 admin_email = default_admin
 
         if admin_email and (user_email == admin_email):
             st.divider()
