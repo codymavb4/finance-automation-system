@@ -8,12 +8,18 @@ root_path = os.path.abspath(os.path.join(current_dir, "../../"))
 if root_path not in sys.path:
     sys.path.insert(0, root_path)
 
+import pandas as pd
+from src.services.admin_service import (
+    clonar_hoja_cliente, 
+    obtener_estado_almacenamiento, 
+    listar_archivos_papelera, 
+    vaciar_papelera_nuclear
+)
+
 import importlib
 import src.services.admin_service
 # FORZAR RECARGA: Para evitar problemas de caché en Streamlit Cloud
 importlib.reload(src.services.admin_service)
-
-from src.services.admin_service import clonar_hoja_cliente, listar_archivos_bot, eliminar_archivo_bot
 
 def render_admin_panel():
     # --- 🔒 SEGURIDAD: VERIFICACIÓN ADICIONAL (Opcional) ---
@@ -85,29 +91,66 @@ def render_admin_panel():
                 st.error(f"❌ Error al crear hoja: {resultado['error']}")
 
     st.divider()
-    
-    # --- SECCIÓN DE MANTENIMIENTO ---
-    
-    with st.expander("🗑️ Mantenimiento de Almacenamiento (Bot Drive)"):
-        st.warning("⚠️ CUIDADO: Estas acciones son irreversibles. Borra solo archivos antiguos o de prueba.")
-        if st.button("📂 Listar Archivos del Bot"):
-            files = listar_archivos_bot()
-            if files:
-                st.write(f"Encontrados {len(files)} archivos.")
-                for f in files:
-                    col_f1, col_f2, col_f3 = st.columns([3, 2, 1])
-                    col_f1.caption(f"📄 {f.get('name')} (ID: ...{f.get('id')[-6:]})")
-                    col_f2.caption(f"📅 {f.get('createdTime')}")
-                    
-                    if col_f3.button("🗑️ Eliminar", key=f"del_{f['id']}"):
-                        ok, msg = eliminar_archivo_bot(f['id'])
-                        if ok:
-                            st.success("Archivo eliminado.")
+    st.header("🛠️ Mantenimiento del Sistema")
+
+    # --- MONITOR DE ALMACENAMIENTO ---
+    st.subheader("💾 Estado del Disco (Google Drive)")
+    estado = obtener_estado_almacenamiento()
+
+    if not estado.get("success"):
+        st.error(f"Error leyendo almacenamiento: {estado.get('error')}")
+    else:
+        uso = estado['usage_mb']
+        total = estado['limit_mb']
+        porcentaje = estado['percent'] / 100
+        
+        # Barra de progreso visual
+        st.progress(min(porcentaje, 1.0), text=f"Uso: {uso} MB / {total} MB ({estado['percent']:.1f}%)")
+        
+        if porcentaje > 0.9:
+            st.error("⚠️ ALERTA CRÍTICA: El almacenamiento está lleno. No se pueden crear hojas nuevas.")
+
+    # --- GESTOR DE BASURA ---
+    with st.expander("🗑️ Gestión de Papelera (Liberar Espacio)"):
+        st.write("Aquí puedes ver y eliminar los archivos residuales de pruebas anteriores.")
+        
+        # Botón para refrescar la lista
+        if st.button("🔄 Escanear Papelera"):
+            st.session_state.papelera_items = listar_archivos_papelera()
+        
+        # Mostrar tabla si hay items
+        items = st.session_state.get('papelera_items', [])
+        if not items:
+            # Intentamos cargar si es la primera vez
+            items = listar_archivos_papelera()
+        
+        if items:
+            st.write(f"Encontrados **{len(items)}** archivos visibles en basura.")
+            
+            # Convertir a DataFrame para visualización bonita
+            df_trash = pd.DataFrame(items)
+            if not df_trash.empty:
+                st.dataframe(df_trash[['name', 'mimeType']], use_container_width=True)
+            
+            st.warning("⚠️ ¡CUIDADO! Esta acción es irreversible.")
+            
+            col_btn1, col_btn2 = st.columns([1, 4])
+            with col_btn1:
+                if st.button("🔥 VACIAR PAPELERA", type="primary"):
+                    with st.spinner("Eliminando archivos definitivamente..."):
+                        exito, mensaje = vaciar_papelera_nuclear()
+                        if exito:
+                            st.success("✅ ¡Espacio liberado! Papelera vacía.")
+                            # Limpiar estado y recargar página
+                            if 'papelera_items' in st.session_state:
+                                del st.session_state.papelera_items
+                            import time
+                            time.sleep(2)
                             st.rerun()
                         else:
-                            st.error(f"Error: {msg}")
-            else:
-                st.info("No se encontraron archivos o el bot no tiene acceso de lista.")
+                            st.error(f"❌ Error: {mensaje}")
+        else:
+            st.info("✅ La papelera parece estar limpia.")
 
     st.divider()
     # Botón de Volver al Dashboard (Home)

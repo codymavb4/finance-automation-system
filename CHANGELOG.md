@@ -14,4 +14,5 @@
 - Added **Maintenance Section** in Admin Panel to list and delete files owned by the Bot Service Account (Fixes Drive Quota Exceeded error).
 - Resolved `ImportError` by strictly enforcing module reload via `importlib` in `admin_panel.py`.
 - Fixed `SyntaxWarning` in `web_app.py` by using raw strings for escaped characters.
+- Implemented **Advanced Storage Manager** (Drive API v3) with storage quota visualization and "Empty Trash" capability to resolve 403 errors.
 - Fixed `NameError` crash by restoring missing `user_email` variable definition.

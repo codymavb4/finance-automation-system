@@ -1,8 +1,9 @@
-import gspread
+from googleapiclient.discovery import build
 from google.oauth2.service_account import Credentials
 import streamlit as st
+import pandas as pd
 
-# SCOPES necesarios para manipular archivos en Drive
+# SCOPES necesarios
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive"
@@ -14,7 +15,6 @@ def clonar_hoja_cliente(nombre_cliente, email_cliente, template_id):
     """
     try:
         # 1. Autenticación usando los secretos de Streamlit
-        # Reutilizamos la key 'gcp_service_account' que ya usa Settings
         creds_dict = dict(st.secrets["gcp_service_account"])
         creds = Credentials.from_service_account_info(
             creds_dict,
@@ -23,16 +23,10 @@ def clonar_hoja_cliente(nombre_cliente, email_cliente, template_id):
         client = gspread.authorize(creds)
 
         # 2. Copiar la Plantilla
-        # El bot (Service Account) será el dueño inicial del archivo
-        # new_sheet es un objeto Spreadsheet
         new_sheet = client.copy(template_id, title=f"EconoTotal - {nombre_cliente}")
 
         # 3. Compartir con el Cliente (Permiso de Escritura)
         new_sheet.share(email_cliente, perm_type='user', role='writer')
-
-        # 4. (Opcional) Compartir contigo mismo (esto es útil si el owner es la service account)
-        # Si prefieres que el usuario lo haga manual o hardcodear tu email:
-        # new_sheet.share("tu_email_admin@gmail.com", perm_type='user', role='writer')
 
         return {
             "success": True,
@@ -41,41 +35,67 @@ def clonar_hoja_cliente(nombre_cliente, email_cliente, template_id):
             "url": new_sheet.url
         }
 
-
     except Exception as e:
         return {
             "success": False,
             "error": str(e)
         }
 
-def get_service_client():
-    """Helper para obtener cliente autenticado."""
+def get_drive_service():
+    """Conecta con la API de Drive v3"""
     creds_dict = dict(st.secrets["gcp_service_account"])
     creds = Credentials.from_service_account_info(
         creds_dict,
         scopes=SCOPES
     )
-    return gspread.authorize(creds)
+    return build('drive', 'v3', credentials=creds)
 
-def listar_archivos_bot():
+def obtener_estado_almacenamiento():
     """
-    Lista todos los archivos (spreadsheets) visibles para el bot.
-    Used for storage maintenance.
+    Consulta cuánto espacio está usando el Service Account.
+    Retorna un diccionario con MB usados y porcentaje.
     """
     try:
-        client = get_service_client()
-        # list_spreadsheet_files devuelve una lista de diccionarios {id, name, createdTime, etc}
-        files = client.list_spreadsheet_files()
-        return files
+        service = get_drive_service()
+        about = service.about().get(fields="storageQuota").execute()
+        quota = about.get('storageQuota', {})
+        
+        usage = int(quota.get('usage', 0))
+        limit = int(quota.get('limit', 15 * 1024 * 1024 * 1024)) # Default 15GB si no viene definido
+        
+        # Cálculos
+        usage_mb = round(usage / (1024 * 1024), 2)
+        limit_mb = round(limit / (1024 * 1024), 2)
+        percent = (usage / limit) * 100 if limit > 0 else 0
+        
+        return {
+            "success": True,
+            "usage_mb": usage_mb, 
+            "limit_mb": limit_mb, 
+            "percent": percent
+        }
     except Exception as e:
-        print(f"Error listando archivos: {e}")
+        return {"success": False, "error": str(e)}
+
+def listar_archivos_papelera():
+    """Trae una lista de lo que hay en la basura."""
+    try:
+        service = get_drive_service()
+        results = service.files().list(
+            q="trashed = true",
+            fields="files(id, name, mimeType, size)",
+            pageSize=20 # Solo mostramos los primeros 20 para no saturar
+        ).execute()
+        return results.get('files', [])
+    except Exception as e:
+        print(f"Error listando basura: {e}")
         return []
 
-def eliminar_archivo_bot(file_id):
-    """Elimina permanentemente un archivo por ID."""
+def vaciar_papelera_nuclear():
+    """⚠️ BORRADO DEFINITIVO DE LA PAPELERA"""
     try:
-        client = get_service_client()
-        client.del_spreadsheet(file_id)
-        return True, "Eliminado correctamente"
+        service = get_drive_service()
+        service.files().emptyTrash().execute()
+        return True, "Papelera vaciada correctamente."
     except Exception as e:
         return False, str(e)
