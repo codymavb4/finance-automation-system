@@ -344,7 +344,8 @@ def main():
             st.caption("🆓 Plan: Free")
             
         # --- ADMIN LOGIN CHECK ---
-        # --- ADMIN LOGIN CHECK ---
+        user_email = st.session_state.get('user_email', '').strip().lower()
+
         # 1. Try structured section [admin]
         admin_cfg = st.secrets.get("admin", {})
         admin_email = admin_cfg.get("email", "").strip().lower()
