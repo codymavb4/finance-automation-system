@@ -15,7 +15,7 @@ from src.settings import Settings
 from src.services.google_sheets import GoogleSheetClient
 from src.logic.analytics import FinancialAnalytics
 from src.services.authentication import FirebaseAuth
-from src.services.secrets_helper import is_admin, get_gcp_creds_dict
+from src.services.secrets_helper import is_admin, get_gcp_creds_dict, get_setting
 from src.services.client_registry import ClientRegistry, get_registry_id
 
 # --- CONFIGURACIÓN DE PÁGINA ---
@@ -84,6 +84,12 @@ def render_footer():
         <p style="font-size: 0.9rem; margin: 0;">EconoTotal © 2026 | Desarrollado por <strong>JuanTech</strong> 💻</p>
     </div>
     """
+
+# --- VERIFICACIÓN DE EMAIL ---
+def verificacion_requerida() -> bool:
+    """Activada por defecto. Solo se apaga con REQUIRE_EMAIL_VERIFICATION = "false" (emergencias)."""
+    return get_setting("REQUIRE_EMAIL_VERIFICATION").lower() not in ("false", "0", "no")
+
 
 # --- REGISTRO DE CLIENTES ---
 @st.cache_resource(show_spinner=False)
@@ -198,7 +204,16 @@ def login_screen():
                 if submitted:
                     result = auth.login(email_input, password_input)
                     
-                    if result["success"]:
+                    if result["success"] and verificacion_requerida() and \
+                            not auth.is_email_verified(result["data"].get("idToken")):
+                        # Contraseña correcta, pero el email todavía no se verificó:
+                        # sin esto, cualquiera podría registrarse con el email de un cliente.
+                        st.session_state['pending_verification_token'] = result["data"].get("idToken")
+                        st.session_state['pending_verification_email'] = email_input
+                        st.warning(f"📧 Antes de entrar, verificá tu email: te mandamos un link a **{email_input}**. "
+                                   "Revisá también la carpeta de spam.")
+                    elif result["success"]:
+                        st.session_state.pop('pending_verification_token', None)
                         st.success("✅ ¡Bienvenido!")
                         st.session_state['authenticated'] = True
                         st.session_state['user_email'] = email_input
@@ -225,6 +240,15 @@ def login_screen():
                         else:
                             st.error(f"Error: {err_msg}")
 
+            # Reenviar verificación (fuera del form)
+            if st.session_state.get('pending_verification_token'):
+                if st.button("📨 Reenviar email de verificación"):
+                    res_ver = auth.send_verification_email(st.session_state['pending_verification_token'])
+                    if res_ver["success"]:
+                        st.success(f"✅ Listo, revisá {st.session_state.get('pending_verification_email')}.")
+                    else:
+                        st.error(f"No se pudo reenviar: {res_ver['error']}. Volvé a iniciar sesión y probá de nuevo.")
+
             # Link Olvidé Contraseña (Fuera del form)
             if st.button("¿Olvidaste tu contraseña?", type="secondary"):
                 st.session_state["show_reset_flow"] = True
@@ -246,7 +270,10 @@ def login_screen():
                         # 2. Creación en Firebase (Abierto - Freemium)
                         res_reg = auth.register_user(new_email, new_pass)
                         if res_reg["success"]:
-                            st.success("✅ ¡Cuenta creada! Ya puedes iniciar sesión.")
+                            st.success("✅ ¡Cuenta creada!")
+                            if res_reg["data"].get("verification_sent"):
+                                st.info(f"📧 Te mandamos un link a **{new_email}**: hacé clic para verificar tu email "
+                                        "y después iniciá sesión.")
                             st.info("ℹ️ Tu cuenta inicia en modo 'Activación Pendiente'.")
                             st.balloons()
                         else:
