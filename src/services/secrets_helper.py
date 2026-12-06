@@ -50,6 +50,11 @@ def is_admin(email: Optional[str]) -> bool:
     return email.strip().lower() in get_admin_emails()
 
 
+def get_setting(key: str) -> str:
+    """Cualquier clave simple: primero st.secrets, después variables de entorno."""
+    return str(_secret(key) or os.getenv(key) or "").strip()
+
+
 def get_template_id() -> str:
     """ID de la Plantilla Maestra que se clona para cada cliente nuevo."""
     return str(_secret("TEMPLATE_ID") or os.getenv("TEMPLATE_ID") or "").strip()

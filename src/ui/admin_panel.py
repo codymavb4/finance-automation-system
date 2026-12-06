@@ -11,7 +11,8 @@ if root_path not in sys.path:
 import pandas as pd
 from src.services.secrets_helper import get_template_id, is_admin
 from src.services.admin_service import (
-    clonar_hoja_cliente, 
+    alta_cliente,
+    alta_por_webapp_configurada,
     obtener_estado_almacenamiento, 
     listar_archivos_papelera, 
     vaciar_papelera_nuclear
@@ -33,6 +34,13 @@ def render_admin_panel():
     st.markdown("Generador automático de hojas de cálculo a partir de la Plantilla Maestra.")
     st.info("ℹ️ Usar solo para nuevos clientes. Esto creará una copia en Google Drive y la compartirá.")
 
+    usa_webapp = alta_por_webapp_configurada()
+    if usa_webapp:
+        st.caption("✅ Alta por app web de Apps Script (la hoja queda en tu Drive).")
+    else:
+        st.caption("⚠️ Sin ALTA_WEBAPP_URL / ALTA_TOKEN: se intenta copiar con la Service Account, "
+                   "que puede fallar por falta de cuota de Drive.")
+
     # Formulario de Alta
     with st.form("new_client_form"):
         col1, col2 = st.columns(2)
@@ -40,42 +48,36 @@ def render_admin_panel():
             nombre = st.text_input("Nombre del Cliente", placeholder="Ej: Juan Perez")
         with col2:
             email = st.text_input("Email GMAIL del Cliente", placeholder="cliente@gmail.com")
-        
-        # ID de la Plantilla Maestra: SOLO desde secrets (TEMPLATE_ID). Sin fallback en el código.
-        default_template = get_template_id()
-        if not default_template:
-            st.warning("⚠️ Falta `TEMPLATE_ID` en secrets. Pegalo abajo o configuralo en secrets.toml.")
 
-        # Input oculto o readonly si ya está en secrets
-        template_id_input = st.text_input("ID Plantilla Maestra", value=default_template, type="password")
-        
+        template_id_input = None
+        if not usa_webapp:
+            # Solo el plan B necesita el ID acá; la app web usa su propia propiedad TEMPLATE_ID.
+            default_template = get_template_id()
+            if not default_template:
+                st.warning("⚠️ Falta `TEMPLATE_ID` en secrets. Pegalo abajo o configuralo en secrets.toml.")
+            template_id_input = st.text_input("ID Plantilla Maestra", value=default_template, type="password")
+
         submitted = st.form_submit_button("🚀 Crear y Vincular", use_container_width=True)
 
     if submitted:
         if not nombre or not email:
             st.warning("⚠️ Por favor completa Nombre y Email.")
-        elif not template_id_input:
+        elif not usa_webapp and not template_id_input:
             st.error("⚠️ Debes configurar el ID de la Plantilla Maestra (TEMPLATE_ID).")
         else:
-            with st.spinner(f"⚙️ Clonando plantilla para {nombre}... esto toma unos segundos."):
-                resultado = clonar_hoja_cliente(nombre, email, template_id_input)
-            
-            if resultado["success"]:
+            with st.spinner(f"⚙️ Creando la hoja de {nombre}... esto toma unos segundos."):
+                resultado = alta_cliente(nombre, email, template_id_input)
+
+            if resultado.get("success"):
                 st.balloons()
-                st.success("✅ ¡Cliente dado de alta exitosamente!")
-                
-                st.divider()
-                st.subheader("📋 Datos para Copiar a Base de Datos (Secrets/Firestore)")
-                
-                # Código listo para copiar y pegar en secrets.toml
-                email_lower = email.lower().strip()
-                config_toml = f'"{email_lower}" = "{resultado["sheet_name"]}"'
-                
-                st.code(config_toml, language="toml")
-                st.info(f"🔗 URL de la hoja: {resultado['url']}")
-                st.write("👉 El cliente ya recibió la invitación por email.")
+                st.success(f"✅ {nombre} quedó dado de alta y agregado al Registro de Clientes.")
+                st.info(f"🔗 Hoja del cliente: {resultado.get('url', '')}")
+                st.write("👉 El cliente recibió la invitación por email y ya puede iniciar sesión en la app. "
+                         "El bot procesa su borrador desde esta medianoche.")
+                if resultado.get("warning"):
+                    st.warning(resultado["warning"])
             else:
-                st.error(f"❌ Error al crear hoja: {resultado['error']}")
+                st.error(f"❌ No se pudo dar de alta: {resultado.get('error')}")
 
     st.divider()
     st.header("🛠️ Mantenimiento del Sistema")

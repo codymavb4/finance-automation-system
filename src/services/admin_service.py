@@ -1,7 +1,11 @@
+import json
+
 import gspread
+import requests
 from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
-from src.services.secrets_helper import get_gcp_creds_dict
+from src.services.secrets_helper import get_gcp_creds_dict, get_setting
+from src.services.client_registry import ClientRegistry, get_registry_id
 
 # SCOPES necesarios para manipular archivos en Drive y Sheets
 SCOPES = [
@@ -126,3 +130,61 @@ def clonar_hoja_cliente(nombre_cliente, email_cliente, template_id):
             "success": False,
             "error": str(e)
         }
+
+
+# --- 3. ALTA COMPLETA DE CLIENTES ---
+
+def alta_por_webapp_configurada() -> bool:
+    return bool(get_setting("ALTA_WEBAPP_URL") and get_setting("ALTA_TOKEN"))
+
+
+def alta_cliente(nombre_cliente, email_cliente, template_id=None):
+    """
+    Da de alta a un cliente: crea su hoja, la comparte y lo agrega al Registro de Clientes.
+
+    - Si ALTA_WEBAPP_URL y ALTA_TOKEN están configurados, lo hace el Apps Script
+      apps_script/alta_clientes.gs, que corre con la cuenta del admin (la hoja
+      queda en su Drive y usa su cuota).
+    - Si no, intenta copiar con la Service Account (solo funciona con cuentas
+      creadas antes del 15/04/2025) y agrega la fila al registro desde acá.
+    """
+    email_cliente = (email_cliente or "").strip().lower()
+    nombre_cliente = (nombre_cliente or "").strip()
+
+    if alta_por_webapp_configurada():
+        try:
+            resp = requests.post(
+                get_setting("ALTA_WEBAPP_URL"),
+                data=json.dumps({"token": get_setting("ALTA_TOKEN"), "nombre": nombre_cliente, "email": email_cliente}),
+                headers={"Content-Type": "text/plain"},  # evita el preflight; Apps Script lee postData.contents
+                timeout=90,
+            )
+            try:
+                return resp.json()
+            except ValueError:
+                return {
+                    "success": False,
+                    "error": "La app web no devolvió JSON. Revisá que esté implementada con "
+                             "'Quién tiene acceso: Cualquier persona' y que la URL termine en /exec.",
+                }
+        except requests.RequestException as e:
+            return {"success": False, "error": f"No se pudo contactar a la app web de alta: {e}"}
+
+    # Plan B: Service Account
+    resultado = clonar_hoja_cliente(nombre_cliente, email_cliente, template_id)
+    if not resultado.get("success"):
+        if "storage quota" in str(resultado.get("error", "")).lower():
+            resultado["error"] = (
+                "La Service Account no puede crear archivos (no tiene cuota de Drive). "
+                "Configurá la app web de alta (apps_script/alta_clientes.gs) y las claves "
+                "ALTA_WEBAPP_URL y ALTA_TOKEN."
+            )
+        return resultado
+
+    if get_registry_id():
+        try:
+            creds = Credentials.from_service_account_info(get_gcp_creds_dict(), scopes=SCOPES)
+            ClientRegistry(gspread.authorize(creds)).add(email_cliente, nombre_cliente, resultado["sheet_id"])
+        except Exception as e:
+            resultado["warning"] = f"La hoja se creó pero no se pudo agregar al registro: {e}"
+    return resultado
