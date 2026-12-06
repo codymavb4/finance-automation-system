@@ -12,8 +12,16 @@ CLIENTS_TO_PROCESS = {
 def run_automation():
     print(">>> Iniciando Protocolo de Automatización...")
     
+    # La plantilla maestra nunca se procesa: si recibiera movimientos,
+    # cada cliente nuevo nacería con esos datos copiados.
+    template_id = (os.getenv("TEMPLATE_ID") or "").strip()
+
     first_client = True
     for client_name, sheet_id in CLIENTS_TO_PROCESS.items():
+        if template_id and sheet_id == template_id:
+            print(f"\n[{client_name}] Omitido: es la plantilla maestra (TEMPLATE_ID).")
+            continue
+
         if not first_client:
             print("\n... Esperando ciclo de enfriamiento (10s) ...")
             time.sleep(10)

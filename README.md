@@ -21,8 +21,8 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 
 ## ⚙️ Cómo funciona
 
-1. **Borrador:** el usuario anota sus movimientos en la pestaña `Borrador_Finanzas` de su hoja.
-2. **Procesamiento nocturno:** todos los días a las 00:00 (hora argentina) un job de GitHub Actions lee los borradores, los manda **en un solo lote** a Gemini (una llamada por usuario por día, para ahorrar créditos de IA), cotiza los activos y guarda todo en `Base_Datos_Historica`.
+1. **Borrador:** el usuario anota sus movimientos en la columna A de la pestaña `Borrador_Finanzas`. Un Apps Script ([`apps_script/registro_hora.gs`](apps_script/registro_hora.gs)) anota en la columna B la fecha y hora exactas de cada uno.
+2. **Procesamiento nocturno:** todos los días a las 00:00 (hora argentina) un job de GitHub Actions lee los borradores, los manda **en un solo lote** a Gemini (una llamada por usuario por día, para ahorrar créditos de IA), cotiza cada compra de dólares con el valor **del día en que se cargó** y guarda todo en `Base_Datos_Historica`.
 3. **Dashboard:** la app web (Streamlit) muestra KPIs, gráficos, historial y patrimonio.
 
 ## 🛠️ Stack
@@ -33,7 +33,7 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 | Autenticación | Firebase Auth (email y contraseña) |
 | Datos | Google Sheets API y Google Drive API v3 (Service Account) |
 | IA | Google Gemini |
-| Mercado | DolarApi |
+| Mercado | DolarApi (actual) y ArgentinaDatos (histórico) |
 | Automatización | GitHub Actions (cron diario) |
 
 ## 🧠 Desafíos resueltos
@@ -50,8 +50,9 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 
 **Fase 1 — Confiabilidad (en curso)**
 - [x] Configuración de claves centralizada, sin valores escritos en el código (v3.7.2)
-- [ ] Fecha y cotización según el momento en que se cargó el movimiento, no el del procesamiento
-- [ ] Plantilla maestra limpia, separada de las hojas con datos reales
+- [x] Fecha y cotización según el momento en que se cargó el movimiento, no el del procesamiento
+- [x] Cotización correcta para dólar oficial y MEP
+- [x] Plantilla maestra limpia, separada de las hojas con datos reales
 - [ ] El bot nocturno procesa automáticamente a todos los clientes dados de alta
 - [ ] Verificación de email en el registro
 - [ ] Migración al SDK `google-genai`
@@ -82,6 +83,7 @@ pip install -r requirements.txt
 ```bash
 streamlit run src/ui/web_app.py      # dashboard
 python run_local_processor.py        # procesar el borrador a mano
+python -m pytest tests/ -q           # tests (sin red ni credenciales)
 ```
 
 ## 🔒 Seguridad

@@ -15,9 +15,19 @@ class LLMTransactionParser:
         genai.configure(api_key=self.api_key)
         self.model = genai.GenerativeModel('gemini-flash-latest') 
 
-    def parse_batch(self, raw_rows: List[str]) -> List[Dict[str, Any]]:
+    def parse_batch(self, raw_rows: List[Any]) -> List[Dict[str, Any]]:
+        """
+        raw_rows: lista de {"id": int, "texto": str} (o de strings, por compatibilidad).
+        Cada objeto devuelto incluye el "id" del texto del que salió, para poder
+        asignarle su fecha/hora de carga.
+        """
         if not self.api_key or not raw_rows:
             return []
+
+        items = [
+            r if isinstance(r, dict) else {"id": i, "texto": str(r)}
+            for i, r in enumerate(raw_rows)
+        ]
 
         categories_context = self._get_categories_string()
         
@@ -49,6 +59,7 @@ class LLMTransactionParser:
            - Marcas conocidas: Analiza qué venden (Adidas -> Ropa, Shell -> Transporte/Combustible).
 
         3. **Formato de Salida:**
+           - "id": el MISMO "id" del texto de entrada del que sale el movimiento (número entero). Obligatorio.
            - "descripcion": Texto limpio, breve, Title Case. Elimina montos y palabras funcionales.
            - "categoria": Exactamente una de la lista provista.
            - "tipo": "Ingreso" o "Gasto".
@@ -59,14 +70,14 @@ class LLMTransactionParser:
            - "rate_type": "blue", "mep", "oficial" (o null).
            - "explicit_rate": Número flotante (si especificó cotización, sino null).
 
-        ### INPUT (Raw Data):
-        {json.dumps(raw_rows, indent=2)}
+        ### INPUT (Raw Data): array de objetos con "id" y "texto".
+        {json.dumps(items, indent=2, ensure_ascii=False)}
 
         ### OUTPUT (JSON ONLY):
         Devuelve puramente un Array de Objetos JSON. Ejemplo:
         [
-            {{ "descripcion": "Compra Usd Ahorro", "amount": 100, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "tipo_activo": "Dolar Blue", "input_currency": "USD", "rate_type": "blue", "explicit_rate": null }},
-            {{ "descripcion": "Compra Oficial", "amount": 20000, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "tipo_activo": "Dolar Oficial", "input_currency": "ARS", "rate_type": "oficial", "explicit_rate": 1470 }}
+            {{ "id": 0, "descripcion": "Compra Usd Ahorro", "amount": 100, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "tipo_activo": "Dolar Blue", "input_currency": "USD", "rate_type": "blue", "explicit_rate": null }},
+            {{ "id": 1, "descripcion": "Compra Oficial", "amount": 20000, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "tipo_activo": "Dolar Oficial", "input_currency": "ARS", "rate_type": "oficial", "explicit_rate": 1470 }}
         ]
         """
 

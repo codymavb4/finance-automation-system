@@ -68,6 +68,27 @@ def vaciar_papelera_nuclear():
 
 # --- 2. FUNCIONES DE CREACIÓN DE CLIENTES (ADMIN) ---
 
+def verificar_plantilla_limpia(client, template_id):
+    """
+    Devuelve None si la plantilla está vacía, o un mensaje de error si tiene datos.
+    Evita clonar por error una hoja con movimientos reales para un cliente nuevo.
+    """
+    sh = client.open_by_key(template_id)
+    for nombre in ("Base_Datos_Historica", "Borrador_Finanzas"):
+        try:
+            filas = len(sh.worksheet(nombre).col_values(1))
+        except gspread.exceptions.WorksheetNotFound:
+            continue
+        if filas > 1:
+            return (
+                f"La plantilla tiene {filas - 1} fila(s) cargadas en '{nombre}'. "
+                "Parece una hoja con datos reales: no se clona. "
+                "Creá una plantilla vacía con scripts/crear_plantilla_limpia.py "
+                "y poné su ID en TEMPLATE_ID."
+            )
+    return None
+
+
 def clonar_hoja_cliente(nombre_cliente, email_cliente, template_id):
     """
     Crea una copia de la Hoja Maestra, la renombra y la comparte.
@@ -81,13 +102,18 @@ def clonar_hoja_cliente(nombre_cliente, email_cliente, template_id):
         )
         client = gspread.authorize(creds)
 
-        # 2. Copiar la Plantilla
+        # 2. Seguridad: la plantilla tiene que estar vacía
+        problema = verificar_plantilla_limpia(client, template_id)
+        if problema:
+            return {"success": False, "error": problema}
+
+        # 3. Copiar la Plantilla
         new_sheet = client.copy(template_id, title=f"EconoTotal - {nombre_cliente}")
 
-        # 3. Compartir con el Cliente (Permiso de Escritura)
+        # 4. Compartir con el Cliente (Permiso de Escritura)
         new_sheet.share(email_cliente, perm_type='user', role='writer')
 
-        # 4. Retornar datos de éxito
+        # 5. Retornar datos de éxito
         return {
             "success": True,
             "sheet_name": new_sheet.title,

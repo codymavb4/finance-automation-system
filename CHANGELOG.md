@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.8.0] - Unreleased (rama `fase1-fechas-plantilla`)
+### Fixed
+- **Movement dates:** movements were stamped with the processing time (00:00), so they landed on the next day (and on the next month on the last day of the month). Each row now uses the timestamp written in column B of `Borrador_Finanzas` by `apps_script/registro_hora.gs`. Rows without a timestamp processed before 06:00 are dated the previous day.
+- **Dollar rate by date:** purchases without an explicit rate now use the rate of the movement's date (ArgentinaDatos historical API, falling back to the last business day or to the current DolarApi rate).
+- **Wrong rate type:** `get_rate("oficial")` and `get_rate("bolsa")` returned the blue rate because those keys were missing from the alias map. Official and MEP purchases (and the "Dólar Oficial" dashboard card) now use the right rate.
+- **Goals:** a row is a goal only if it starts with "META" (before, words like "metalúrgica" were treated as goals).
+- **Master template:** cloning now refuses a template that already contains movements, and the nightly bot skips `TEMPLATE_ID`. New `scripts/crear_plantilla_limpia.py` creates an empty template from an existing sheet.
+
+### Changed
+- The LLM prompt now receives `{id, texto}` items and returns the `id` of each movement, so every result maps back to its row.
+- Added `tests/test_fase1.py` (offline, no credentials needed).
+
 ## [3.7.2] - 2026-12-06
 ### Security
 - Removed the hardcoded super-admin email from `web_app.py`. Admin access now comes only from `ADMIN_EMAILS` / `ADMIN_EMAIL` in secrets.
