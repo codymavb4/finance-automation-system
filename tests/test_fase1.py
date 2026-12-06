@@ -15,19 +15,23 @@ import pytest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 # --- Stubs de dependencias externas (por si no están instaladas) ---
-for name in ("dateparser", "google.generativeai"):
-    if name not in sys.modules:
-        try:
-            __import__(name)
-        except Exception:
-            mod = types.ModuleType(name)
-            mod.configure = lambda **k: None
-            mod.GenerativeModel = lambda *a, **k: None
-            mod.GenerationConfig = lambda **k: None
-            sys.modules[name] = mod
-            if name == "google.generativeai":
-                google = sys.modules.setdefault("google", types.ModuleType("google"))
-                google.generativeai = mod
+try:
+    import dateparser  # noqa: F401
+except Exception:
+    sys.modules["dateparser"] = types.ModuleType("dateparser")
+
+try:
+    from google import genai  # noqa: F401
+    from google.genai import types as _genai_types  # noqa: F401
+except Exception:
+    google = sys.modules.get("google") or types.ModuleType("google")
+    genai_stub = types.ModuleType("google.genai")
+    genai_types = types.ModuleType("google.genai.types")
+    genai_stub.Client = lambda **k: None
+    genai_types.GenerateContentConfig = lambda **k: k
+    genai_stub.types = genai_types
+    google.genai = genai_stub
+    sys.modules.update({"google": google, "google.genai": genai_stub, "google.genai.types": genai_types})
 
 from src.logic.processor import TransactionProcessor  # noqa: E402
 from src.services.dolar_api import DolarMarketService  # noqa: E402

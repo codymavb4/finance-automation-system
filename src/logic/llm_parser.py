@@ -1,4 +1,7 @@
-import google.generativeai as genai
+import os
+
+from google import genai
+from google.genai import types
 import json
 import typing_extensions as typing
 from typing import List, Dict, Any, Optional
@@ -9,11 +12,23 @@ class LLMTransactionParser:
         self.config = config
         self.api_key = config.GOOGLE_API_KEY
         
+        self.client = None
+        # Modelo configurable sin tocar código (GEMINI_MODEL); por defecto, el último Flash
+        self.model_name = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
+
         if not self.api_key:
             return
 
-        genai.configure(api_key=self.api_key)
-        self.model = genai.GenerativeModel('gemini-flash-latest') 
+        self.client = genai.Client(api_key=self.api_key)
+
+    def _generate_json(self, prompt: str) -> str:
+        """Una llamada a Gemini que devuelve JSON (texto)."""
+        response = self.client.models.generate_content(
+            model=self.model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(response_mime_type="application/json"),
+        )
+        return response.text
 
     def parse_batch(self, raw_rows: List[Any]) -> List[Dict[str, Any]]:
         """
@@ -82,14 +97,7 @@ class LLMTransactionParser:
         """
 
         try:
-            response = self.model.generate_content(
-                prompt,
-                generation_config=genai.GenerationConfig(
-                    response_mime_type="application/json"
-                )
-            )
-            
-            parsed_data = json.loads(response.text)
+            parsed_data = json.loads(self._generate_json(prompt))
             return parsed_data if isinstance(parsed_data, list) else []
                 
         except Exception as e:
@@ -141,13 +149,7 @@ class LLMTransactionParser:
         """
 
         try:
-            response = self.model.generate_content(
-                prompt,
-                generation_config=genai.GenerationConfig(
-                    response_mime_type="application/json"
-                )
-            )
-            parsed_data = json.loads(response.text)
+            parsed_data = json.loads(self._generate_json(prompt))
             return parsed_data if isinstance(parsed_data, list) else []
         except Exception as e:
             print(f"(!) Error Gemini Goals: {e}")
