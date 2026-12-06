@@ -15,7 +15,8 @@ from src.settings import Settings
 from src.services.google_sheets import GoogleSheetClient
 from src.logic.analytics import FinancialAnalytics
 from src.services.authentication import FirebaseAuth
-from src.services.secrets_helper import is_admin
+from src.services.secrets_helper import is_admin, get_gcp_creds_dict
+from src.services.client_registry import ClientRegistry, get_registry_id
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
@@ -83,6 +84,37 @@ def render_footer():
         <p style="font-size: 0.9rem; margin: 0;">EconoTotal © 2026 | Desarrollado por <strong>JuanTech</strong> 💻</p>
     </div>
     """
+
+# --- REGISTRO DE CLIENTES ---
+@st.cache_resource(show_spinner=False)
+def get_client_registry():
+    """Registro de Clientes (hoja de Google). None si CLIENTS_REGISTRY_ID no está configurado."""
+    if not get_registry_id():
+        return None
+    import gspread
+    from google.oauth2.service_account import Credentials
+    creds = Credentials.from_service_account_info(
+        get_gcp_creds_dict(),
+        scopes=["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"],
+    )
+    return ClientRegistry(gspread.authorize(creds))
+
+
+def buscar_hoja_cliente(email):
+    """ID de la hoja del cliente, o None si no tiene una asignada (usuario freemium)."""
+    registry = get_client_registry()
+    if registry is not None:
+        try:
+            return registry.sheet_for(email)
+        except Exception as e:
+            st.error(f"No se pudo leer el Registro de Clientes: {e}")
+            return None
+    # Compatibilidad: mientras no haya registro, se usa [clients] de secrets
+    try:
+        return st.secrets.get("clients", {}).get(email)
+    except Exception:
+        return None
+
 
 # --- GESTIÓN DE DATOS ---
 # @st.cache_data(ttl=300, show_spinner=False)
@@ -171,14 +203,10 @@ def login_screen():
                         st.session_state['authenticated'] = True
                         st.session_state['user_email'] = email_input
                         
-                        # Verificar si es usuario Premium (tiene hoja asignada)
-                        if "clients" in st.secrets and email_input in st.secrets["clients"]:
-                            st.session_state['sheet_id'] = st.secrets["clients"][email_input]
-                            st.session_state['is_premium'] = True
-                        else:
-                            # Usuario Freemium / Pendiente
-                            st.session_state['sheet_id'] = None
-                            st.session_state['is_premium'] = False
+                        # Verificar si es usuario Premium (tiene hoja asignada en el Registro de Clientes)
+                        sheet_id = buscar_hoja_cliente(email_input)
+                        st.session_state['sheet_id'] = sheet_id
+                        st.session_state['is_premium'] = bool(sheet_id)
                         
                         time.sleep(1)
                         st.rerun()

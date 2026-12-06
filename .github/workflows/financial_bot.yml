@@ -33,4 +33,5 @@ jobs:
           GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           TEMPLATE_ID: ${{ secrets.TEMPLATE_ID }}
+          CLIENTS_REGISTRY_ID: ${{ secrets.CLIENTS_REGISTRY_ID }}
         run: python main.py
