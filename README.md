@@ -1,49 +1,98 @@
-# 📊 EconoTotal v3.7 - Arquitectura y Portfolio (MVP)
+# 📊 EconoTotal — Finanzas personales con IA para Argentina
 
-> **Estado del Proyecto:** 🛑 Archivado / MVP Técnico Completado.
-> Este sistema se desarrolló como un laboratorio de pruebas para integrar Inteligencia Artificial (LLMs), APIs en tiempo real y arquitecturas multi-usuario (multi-tenant) en la nube. Habiendo cumplido sus objetivos técnicos, el proyecto queda como caso de estudio y referencia de arquitectura.
+> **Estado del proyecto:** 🟢 **En desarrollo activo.** Retomado en diciembre de 2026 con nuevas funciones en camino (ver [Roadmap](#️-roadmap)).
 
-EconoTotal es un gestor de finanzas y *Wealth Management* diseñado para el complejo contexto económico de Argentina, donde el ahorro implica múltiples tipos de cambio y activos. 
+EconoTotal es un gestor de finanzas personales y patrimonio pensado para la economía argentina, donde ahorrar implica convivir con varios tipos de cambio. Escribís (o dictás) lo que gastaste como se lo dirías a un amigo, y la IA lo convierte en un movimiento ordenado y categorizado.
 
+> *"Pagué 15 lucas en el súper"* → Gasto · Supermercado · $15.000
+> *"Compré 100 dólares blue"* → Activo USD · 100 unidades · cotización blue del día
 
-
-## 🛠️ Stack Tecnológico
-
-* **Frontend & Interfaz:** Python, Streamlit
-* **Autenticación (Identity):** Firebase Auth (Google OAuth)
-* **Base de Datos & Almacenamiento:** Google Sheets API, Google Drive API v3 (GCP Service Accounts)
-* **Motor de Inteligencia Artificial:** Google Gemini API (`google-genai` / Prompt Engineering)
-* **Datos de Mercado:** DolarApi (Cotizaciones REST en tiempo real)
-
-## 🧠 Desafíos de Ingeniería y Soluciones Implementadas
-
-Durante el desarrollo de la v3.7, el proyecto pasó de ser un simple script a un sistema escalable, enfrentando y resolviendo los siguientes retos técnicos:
-
-### 1. Extracción de Datos No Estructurados (LLM Parsing)
-* **Problema:** Los usuarios odian los formularios rígidos. Ingresar datos financieros estructurados genera fricción.
-* **Solución:** Se implementó una capa de procesamiento de lenguaje natural con Google Gemini. Mediante *Prompt Engineering* determinista, el sistema recibe texto libre (ej. *"Compré 100 dólares blue a 1200"*) y el LLM extrae un JSON estructurado detectando intención (Inversión vs. Gasto), activo subyacente, moneda, monto de entrada y tasa de conversión explícita o implícita.
-
-### 2. Valuación de Activos en Tiempo Real y Caché
-* **Problema:** En Argentina, un "Dólar" tiene múltiples valores (Blue, MEP, Cripto). Valuar el patrimonio requería tipos de cambio actualizados sin saturar APIs externas.
-* **Solución:** Se integró `DolarApi` mediante un servicio en Python implementando un sistema de caché local con `TTL` (Time To Live). El procesador matemático cruza la cantidad histórica de activos comprados contra el valor de mercado en tiempo real, calculando el ROI instantáneo en el dashboard del cliente.
-
-### 3. Aprovisionamiento Multi-Tenant Automático
-* **Problema:** El alta de clientes requería la creación manual de hojas de cálculo, configuración de columnas y asignación de permisos, un proceso no escalable.
-* **Solución:** Se desarrolló un script de automatización (`admin_service.py`) usando Google Drive API. Al registrar un usuario, el sistema clona una "Plantilla Maestra", la renombra de forma programática, inyecta los permisos `writer` al email del cliente y guarda el ID generado en el entorno seguro de la aplicación.
-
-### 4. Gestión de Cuotas de Almacenamiento (Error 403)
-* **Problema:** Las pruebas continuas de clonación llenaron la cuota de almacenamiento oculta de la Service Account (Google Drive Trash), bloqueando la creación de nuevas cuentas.
-* **Solución:** Se construyó un panel de telemetría interno que consulta la API de Drive para monitorizar la cuota (`storageQuota`). Se implementó una "Opción Nuclear" (`files().emptyTrash()`) que permite purgar la papelera de la Service Account directamente desde el frontend de administración, garantizando el flujo operativo.
-
-## 🔒 Arquitectura de Seguridad (Zero Trust approach)
-
-* **Aislamiento de Datos:** Cada usuario opera sobre su propio archivo físico de Google Sheets encriptado. La aplicación web actúa solo como un motor de procesamiento y visualización en memoria volátil.
-* **Gestión de Secretos:** Implementación estricta de variables de entorno (`.env` local y `secrets.toml` en producción) aislando claves de GCP, Firebase y Gemini del código fuente.
-* **Soft-Lock Freemium:** Autenticación abierta para captación, pero con restricción de ejecución en backend condicionada a la validación de suscripción en la base de datos de control.
-
-## 🚀 Conclusión del Laboratorio
-
-EconoTotal cumplió su misión: demostrar que es posible orquestar múltiples servicios Serverless, APIs y modelos generativos para crear una herramienta financiera robusta con bajo costo de infraestructura. Las habilidades adquiridas en diseño de sistemas, debugging de integraciones y manejo de estados forman la base para mis futuros desarrollos en ingeniería de software a escala empresarial.
+📸 *Capturas y demo: próximamente.*
 
 ---
-*Desarrollado y arquitectado con Python.*
+
+## ✨ Qué hace
+
+* **💬 Carga en lenguaje natural:** entiende jerga argentina ("lucas", "palo", "gambas") y decide la categoría por contexto, no solo por palabras clave.
+* **💱 Dólar y activos:** detecta compras de dólar oficial, blue y MEP, CEDEARs y cripto, y las valúa con cotizaciones de [DolarApi](https://dolarapi.com).
+* **📈 Patrimonio en tiempo real:** compara lo que pagaste contra el valor de hoy y muestra la ganancia o pérdida.
+* **🎯 Metas:** "META: Auto nuevo, 8000000, diciembre" crea un objetivo con seguimiento de progreso.
+* **👥 Multi-usuario:** cada cliente tiene su propia hoja privada, creada automáticamente desde un panel de administración.
+
+## ⚙️ Cómo funciona
+
+1. **Borrador:** el usuario anota sus movimientos en la pestaña `Borrador_Finanzas` de su hoja.
+2. **Procesamiento nocturno:** todos los días a las 00:00 (hora argentina) un job de GitHub Actions lee los borradores, los manda **en un solo lote** a Gemini (una llamada por usuario por día, para ahorrar créditos de IA), cotiza los activos y guarda todo en `Base_Datos_Historica`.
+3. **Dashboard:** la app web (Streamlit) muestra KPIs, gráficos, historial y patrimonio.
+
+## 🛠️ Stack
+
+| Capa | Tecnología |
+|---|---|
+| Interfaz | Python, Streamlit, Plotly |
+| Autenticación | Firebase Auth (email y contraseña) |
+| Datos | Google Sheets API y Google Drive API v3 (Service Account) |
+| IA | Google Gemini |
+| Mercado | DolarApi |
+| Automatización | GitHub Actions (cron diario) |
+
+## 🧠 Desafíos resueltos
+
+**Extraer datos de texto libre.** A nadie le gusta llenar formularios. Un prompt con reglas para el contexto argentino hace que Gemini devuelva JSON estructurado: tipo de movimiento, categoría, moneda, monto y cotización (explícita o la del mercado).
+
+**Valuar activos sin saturar APIs.** El servicio de DolarApi guarda las cotizaciones en caché con vencimiento (TTL) y cruza la cantidad comprada con el precio actual para calcular el rendimiento.
+
+**Dar de alta clientes sin trabajo manual.** El panel de admin clona una plantilla maestra, la renombra y la comparte con el email del cliente usando la API de Drive.
+
+**Cuota de Drive llena (error 403).** Las pruebas llenaron la papelera oculta de la Service Account. El panel de admin muestra el uso de cuota y permite vaciar la papelera.
+
+## 🗺️ Roadmap
+
+**Fase 1 — Confiabilidad (en curso)**
+- [x] Configuración de claves centralizada, sin valores escritos en el código (v3.7.2)
+- [ ] Fecha y cotización según el momento en que se cargó el movimiento, no el del procesamiento
+- [ ] Plantilla maestra limpia, separada de las hojas con datos reales
+- [ ] El bot nocturno procesa automáticamente a todos los clientes dados de alta
+- [ ] Verificación de email en el registro
+- [ ] Migración al SDK `google-genai`
+
+**Fase 2 — Mostrarlo**
+- [ ] Cuenta demo con datos ficticios, capturas y GIF en este README
+
+**Fase 3 — Base de datos**
+- [ ] Capa de acceso a datos para migrar de Google Sheets a una base SQL en la nube sin romper nada
+
+**Fase 4 — Más formas de cargar movimientos**
+- [ ] Bot de Telegram con audios: dictás el gasto y queda registrado
+
+## 💻 Correrlo localmente
+
+```bash
+git clone https://github.com/codymavb4/finance-automation-system.git
+cd finance-automation-system
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+**Configuración:**
+1. Creá un proyecto en Google Cloud con las APIs de Sheets y Drive habilitadas, y una Service Account.
+2. Copiá `.streamlit/secrets.toml.example` a `.streamlit/secrets.toml` y completalo. Las claves sueltas van **arriba** de cualquier `[sección]`.
+3. En un `.env` poné `GCP_SERVICE_ACCOUNT_JSON`, `GEMINI_API_KEY` y `FIREBASE_API_KEY`.
+
+```bash
+streamlit run src/ui/web_app.py      # dashboard
+python run_local_processor.py        # procesar el borrador a mano
+```
+
+## 🔒 Seguridad
+
+* Cada usuario trabaja sobre su propia hoja; la app solo la lee y la muestra.
+* Las claves (GCP, Firebase, Gemini) viven en `.env` y `secrets.toml`, que están en `.gitignore`.
+* El registro es abierto, pero el acceso a una hoja requiere activación por parte del administrador.
+
+## 📝 Cambios
+
+Ver [CHANGELOG.md](CHANGELOG.md).
+
+---
+*Desarrollado por **JuanTech** · [github.com/codymavb4](https://github.com/codymavb4)*
