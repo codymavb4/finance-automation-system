@@ -13,6 +13,7 @@ import gspread
 from src.app import FinanceApp
 from src.settings import Settings
 from src.services.client_registry import ClientRegistry
+from src.logic.private_content import describe_sources
 
 PAUSA_ENTRE_CLIENTES = 10  # segundos, para no pasar los límites de la API de Google
 
@@ -33,6 +34,7 @@ def hojas_a_procesar(registry, template_id):
 
 def run_automation() -> int:
     print(">>> Iniciando Protocolo de Automatización...")
+    print(f">>> {describe_sources()}")  # muestra el ORIGEN del prompt, nunca su contenido
 
     base = Settings()
     registry = ClientRegistry(gspread.authorize(base.get_credentials()))

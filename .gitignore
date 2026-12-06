@@ -3,6 +3,8 @@
 .streamlit/secrets.toml
 # Bloquea cualquier secrets.toml en subcarpetas (git no admite comentarios en la misma línea)
 **/secrets.toml
+# Contenido privado del parser (prompt afinado y palabras clave)
+private/
 
 # --- Archivos de Python y Entorno ---
 __pycache__/

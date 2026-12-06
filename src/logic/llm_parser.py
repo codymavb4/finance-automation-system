@@ -7,6 +7,8 @@ import typing_extensions as typing
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 
+from src.logic.private_content import parser_rules
+
 class LLMTransactionParser:
     def __init__(self, config):
         self.config = config
@@ -45,35 +47,18 @@ class LLMTransactionParser:
         ]
 
         categories_context = self._get_categories_string()
-        
-         # Prompt Engineering Avanzado
-        prompt = f"""
-        Rol: Eres un Contador Público Argentino Senior experto en categorización de gastos y finanzas personales.
-        Tu trabajo es interpretar un listado de movimientos financieros informales (escritos en jerga argentina o natural) y estructurarlos en formato JSON estricto.
+        reglas, _origen = parser_rules()  # contenido privado (o ejemplo genérico)
 
-        ### TUS HERRAMIENTAS - CATEGORÍAS VÁLIDAS:
-        Debes clasificar CADA movimiento en la categoría que MEJOR encaje conceptualmente de la siguiente lista.
-        Usa tu razonamiento semántico (ej: "Burguer King" -> Comida rápida -> "Salidas" o "Delivery").
-        
-        LISTA DE CATEGORÍAS AUTORIZADAS:
+        # El prompt tiene dos partes:
+        #  - REGLAS: privadas, son las que entienden la jerga argentina (src/logic/private_content.py)
+        #  - CONTRATO: público, define el JSON que espera processor.py. No depende de las reglas.
+        prompt = f"""
+{reglas}
+
+        ### CATEGORÍAS AUTORIZADAS (usar exactamente una):
         [{categories_context}]
 
-        ### REGLAS DE INTERPRETACIÓN (ARGENTINA):
-        1. **Monto y Moneda:**
-           - Prioriza siempre el MONTO TOTAL del gasto.
-           - "15k" o "15 lucas" = 15000.
-           - "1 palo" = 1000000.
-           - "5 gambas" = 500.
-           - Si dice "20 USD a 980", el gasto real es en pesos (20 * 980), calcula el total.
-           - **IMPORTANTE:** Si dice "Dolar" a secas (sin "Blue", "MEP", "Turista"), asume **Dolar Oficial** (`rate_type: "oficial"`).
-        
-        2. **Categorización Inteligente (Prioridad Máxima):**
-           - NO uses "Varios" a menos que sea realmente imposible de clasificar.
-           - Si es un supermercado (Coto, Dia, Jumbo, Chino) -> "Supermercado".
-           - Si es una billetera virtual o banco (MercadoPago, Brubank) sin más contexto -> "Transferencias/Ahorro" o "Ingresos" según el signo, pero busca contexto primero.
-           - Marcas conocidas: Analiza qué venden (Adidas -> Ropa, Shell -> Transporte/Combustible).
-
-        3. **Formato de Salida:**
+        ### FORMATO DE SALIDA (obligatorio):
            - "id": el MISMO "id" del texto de entrada del que sale el movimiento (número entero). Obligatorio.
            - "descripcion": Texto limpio, breve, Title Case. Elimina montos y palabras funcionales.
            - "categoria": Exactamente una de la lista provista.

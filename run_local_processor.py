@@ -9,6 +9,8 @@ from src.app import FinanceApp
 def run_manual():
     print("🚀 Iniciando Procesamiento Manual (Local .env)...")
     print("ℹ️  Esto procesará la hoja configurada en tu archivo .env")
+    from src.logic.private_content import describe_sources
+    print(f"ℹ️  {describe_sources()}")
     
     try:
         # Al no pasar custom_config, FinanceApp carga Settings() que lee .env

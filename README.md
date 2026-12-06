@@ -83,6 +83,10 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 4. *Implementar → Nueva implementación → App web*, con "Ejecutar como: yo" y "Quién tiene acceso: cualquier persona".
 5. Poné la URL (`.../exec`) en `ALTA_WEBAPP_URL` y el token en `ALTA_TOKEN`.
 
+## 🔐 Contenido privado
+
+El código es abierto, pero las **reglas que le enseñan a la IA el vocabulario y el contexto argentino** y la lista de palabras clave son privadas. El repo incluye versiones de ejemplo genéricas en [`prompts/`](prompts/): el sistema funciona con ellas, pero con resultados más básicos que la versión de producción.
+
 ## 💻 Correrlo localmente
 
 ```bash

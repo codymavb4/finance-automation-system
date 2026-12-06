@@ -1,0 +1,23 @@
+{
+  "priority": {
+    "impuesto": "Impuestos",
+    "tarjeta": "Tarjetas/Deudas"
+  },
+  "standard": {
+    "sueldo": "Ingresos",
+    "venta": "Ingresos",
+    "ahorro": "Ahorro e Inversion",
+    "dolar": "Ahorro e Inversion",
+    "alquiler": "Vivienda",
+    "luz": "Servicios",
+    "internet": "Servicios",
+    "supermercado": "Supermercado",
+    "nafta": "Transporte",
+    "restaurante": "Salidas",
+    "farmacia": "Salud",
+    "ropa": "Ropa",
+    "curso": "Educacion",
+    "regalo": "Regalos",
+    "varios": "Varios"
+  }
+}

@@ -34,4 +34,7 @@ jobs:
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           TEMPLATE_ID: ${{ secrets.TEMPLATE_ID }}
           CLIENTS_REGISTRY_ID: ${{ secrets.CLIENTS_REGISTRY_ID }}
+          # Contenido privado del parser (no está en el repo)
+          PARSER_RULES: ${{ secrets.PARSER_RULES }}
+          KEYWORDS_JSON: ${{ secrets.KEYWORDS_JSON }}
         run: python main.py

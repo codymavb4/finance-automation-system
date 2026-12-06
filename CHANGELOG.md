@@ -1,6 +1,10 @@
 # Changelog
 
-## [3.9.0] - Unreleased (rama `fase1b-pendientes`)
+## [3.9.1] - Unreleased (rama `privado-prompt`)
+### Changed
+- The parser's Argentine-specific rules and the keyword list moved out of the public code. They load from `PARSER_RULES` / `KEYWORDS_JSON` (env) or `private/` (gitignored), falling back to generic examples in `prompts/`. The JSON output contract stays in the public code.
+
+## [3.9.0] - 2026-12-06
 ### Added
 - **Client Registry:** a single Google Sheet (`CLIENTS_REGISTRY_ID`) lists all clients. The web app reads it at login and the nightly bot processes every active client. Replaces both `[clients]` in secrets and the hardcoded list in `main.py`. New `scripts/migrar_registro_clientes.py`.
 - **Automatic onboarding:** `apps_script/alta_clientes.gs` (Apps Script web app running as the admin) copies the template, shares it and adds the client to the registry. Works around service accounts having no Drive quota.
