@@ -17,12 +17,12 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 * **💱 Dólar y activos:** detecta compras de dólar oficial, blue y MEP, CEDEARs y cripto, y las valúa con cotizaciones de [DolarApi](https://dolarapi.com).
 * **📈 Patrimonio en tiempo real:** compara lo que pagaste contra el valor de hoy y muestra la ganancia o pérdida.
 * **🎯 Metas:** "META: Auto nuevo, 8000000, diciembre" crea un objetivo con seguimiento de progreso.
-* **👥 Multi-usuario:** cada cliente tiene su propia hoja privada, creada automáticamente desde un panel de administración.
+* **👥 Multi-usuario:** cada cliente tiene su propia hoja privada. El alta desde el panel de admin crea la hoja, la comparte y anota al cliente en el Registro de Clientes en un solo paso.
 
 ## ⚙️ Cómo funciona
 
 1. **Borrador:** el usuario anota sus movimientos en la columna A de la pestaña `Borrador_Finanzas`. Un Apps Script ([`apps_script/registro_hora.gs`](apps_script/registro_hora.gs)) anota en la columna B la fecha y hora exactas de cada uno.
-2. **Procesamiento nocturno:** todos los días a las 00:00 (hora argentina) un job de GitHub Actions lee los borradores, los manda **en un solo lote** a Gemini (una llamada por usuario por día, para ahorrar créditos de IA), cotiza cada compra de dólares con el valor **del día en que se cargó** y guarda todo en `Base_Datos_Historica`.
+2. **Procesamiento nocturno:** todos los días a las 00:00 (hora argentina) un job de GitHub Actions recorre a todos los clientes activos del **Registro de Clientes**, lee sus borradores, los manda **en un solo lote** a Gemini (una llamada por usuario por día, para ahorrar créditos de IA), cotiza cada compra de dólares con el valor **del día en que se cargó** y guarda todo en `Base_Datos_Historica`.
 3. **Dashboard:** la app web (Streamlit) muestra KPIs, gráficos, historial y patrimonio.
 
 ## 🛠️ Stack
@@ -30,9 +30,9 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 | Capa | Tecnología |
 |---|---|
 | Interfaz | Python, Streamlit, Plotly |
-| Autenticación | Firebase Auth (email y contraseña) |
-| Datos | Google Sheets API y Google Drive API v3 (Service Account) |
-| IA | Google Gemini |
+| Autenticación | Firebase Auth (email y contraseña, con verificación de email) |
+| Datos | Google Sheets API, Google Drive API v3 (Service Account) y Apps Script |
+| IA | Google Gemini (SDK `google-genai`) |
 | Mercado | DolarApi (actual) y ArgentinaDatos (histórico) |
 | Automatización | GitHub Actions (cron diario) |
 
@@ -48,14 +48,15 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 
 ## 🗺️ Roadmap
 
-**Fase 1 — Confiabilidad (en curso)**
+**Fase 1 — Confiabilidad ✅**
 - [x] Configuración de claves centralizada, sin valores escritos en el código (v3.7.2)
 - [x] Fecha y cotización según el momento en que se cargó el movimiento, no el del procesamiento
 - [x] Cotización correcta para dólar oficial y MEP
 - [x] Plantilla maestra limpia, separada de las hojas con datos reales
-- [ ] El bot nocturno procesa automáticamente a todos los clientes dados de alta
-- [ ] Verificación de email en el registro
-- [ ] Migración al SDK `google-genai`
+- [x] Registro de Clientes único: el bot nocturno procesa a todos los clientes activos
+- [x] Alta automática de clientes con Apps Script (sin depender de la cuota de Drive del bot)
+- [x] Verificación de email en el registro
+- [x] Migración al SDK `google-genai`
 
 **Fase 2 — Mostrarlo**
 - [ ] Cuenta demo con datos ficticios, capturas y GIF en este README
@@ -65,6 +66,22 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 
 **Fase 4 — Más formas de cargar movimientos**
 - [ ] Bot de Telegram con audios: dictás el gasto y queda registrado
+
+## 👥 Registro y alta de clientes
+
+**Registro de Clientes.** Una hoja de tu Drive (pestaña `Clientes`: `email | nombre | sheet_id | estado | fecha_alta`) es la única lista de clientes. La app la usa para saber qué hoja abrir y el bot para saber cuáles procesar. Para pausar a alguien, poné `pausado` en `estado`.
+
+1. Creá una hoja vacía "EconoTotal - Registro de Clientes" y compartila como Editor con la Service Account.
+2. `python scripts/migrar_registro_clientes.py <ID_REGISTRO> --hoja <ID_HOJA_EXTRA>` prepara la pestaña e importa los clientes actuales.
+3. Poné `CLIENTS_REGISTRY_ID` en `secrets.toml`, Streamlit Cloud y como secret de GitHub.
+
+**Alta automática.** Las Service Accounts creadas después de abril de 2025 no pueden crear archivos en Drive, así que el alta la hace un Apps Script que corre con tu cuenta ([`apps_script/alta_clientes.gs`](apps_script/alta_clientes.gs)):
+
+1. En [script.google.com](https://script.google.com) creá un proyecto nuevo y pegá el archivo.
+2. En *Configuración del proyecto → Propiedades del script* cargá `TEMPLATE_ID`, `REGISTRY_ID` y `BOT_EMAIL`.
+3. Ejecutá `generarToken()` y copiá el token del registro de ejecución.
+4. *Implementar → Nueva implementación → App web*, con "Ejecutar como: yo" y "Quién tiene acceso: cualquier persona".
+5. Poné la URL (`.../exec`) en `ALTA_WEBAPP_URL` y el token en `ALTA_TOKEN`.
 
 ## 💻 Correrlo localmente
 
@@ -90,7 +107,8 @@ python -m pytest tests/ -q           # tests (sin red ni credenciales)
 
 * Cada usuario trabaja sobre su propia hoja; la app solo la lee y la muestra.
 * Las claves (GCP, Firebase, Gemini) viven en `.env` y `secrets.toml`, que están en `.gitignore`.
-* El registro es abierto, pero el acceso a una hoja requiere activación por parte del administrador.
+* El registro es abierto, pero hay que verificar el email para entrar y el acceso a una hoja requiere activación por parte del administrador.
+* El alta automática está protegida con un token secreto.
 
 ## 📝 Cambios
 

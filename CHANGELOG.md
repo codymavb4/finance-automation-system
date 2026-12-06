@@ -1,6 +1,16 @@
 # Changelog
 
-## [3.8.0] - Unreleased (rama `fase1-fechas-plantilla`)
+## [3.9.0] - Unreleased (rama `fase1b-pendientes`)
+### Added
+- **Client Registry:** a single Google Sheet (`CLIENTS_REGISTRY_ID`) lists all clients. The web app reads it at login and the nightly bot processes every active client. Replaces both `[clients]` in secrets and the hardcoded list in `main.py`. New `scripts/migrar_registro_clientes.py`.
+- **Automatic onboarding:** `apps_script/alta_clientes.gs` (Apps Script web app running as the admin) copies the template, shares it and adds the client to the registry. Works around service accounts having no Drive quota.
+- **Email verification:** new accounts get a verification email; unverified accounts cannot log in (emergency switch: `REQUIRE_EMAIL_VERIFICATION = "false"`).
+
+### Changed
+- Migrated from the discontinued `google-generativeai` to `google-genai`. Model configurable with `GEMINI_MODEL`.
+- The nightly job exits with code 1 when any client fails, so GitHub flags the run.
+
+## [3.8.0] - 2026-12-06
 ### Fixed
 - **Movement dates:** movements were stamped with the processing time (00:00), so they landed on the next day (and on the next month on the last day of the month). Each row now uses the timestamp written in column B of `Borrador_Finanzas` by `apps_script/registro_hora.gs`. Rows without a timestamp processed before 06:00 are dated the previous day.
 - **Dollar rate by date:** purchases without an explicit rate now use the rate of the movement's date (ArgentinaDatos historical API, falling back to the last business day or to the current DolarApi rate).
