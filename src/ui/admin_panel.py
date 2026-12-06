@@ -9,6 +9,7 @@ if root_path not in sys.path:
     sys.path.insert(0, root_path)
 
 import pandas as pd
+from src.services.secrets_helper import get_template_id, is_admin
 from src.services.admin_service import (
     clonar_hoja_cliente, 
     obtener_estado_almacenamiento, 
@@ -22,9 +23,10 @@ import src.services.admin_service
 importlib.reload(src.services.admin_service)
 
 def render_admin_panel():
-    # --- 🔒 SEGURIDAD: VERIFICACIÓN ADICIONAL (Opcional) ---
-    # Ya estamos protegiendo el acceso desde web_app.py verificando el email,
-    # pero podemos mantener validaciones aquí si fuera necesario.
+    # --- 🔒 SEGURIDAD: segunda verificación (además de la de web_app.py) ---
+    if not is_admin(st.session_state.get('user_email')):
+        st.error("⛔ Acceso restringido.")
+        st.stop()
     
     # --- 🎛️ PANEL DE CONTROL ---
     st.title("🎛️ Panel de Alta de Clientes")
@@ -39,25 +41,10 @@ def render_admin_panel():
         with col2:
             email = st.text_input("Email GMAIL del Cliente", placeholder="cliente@gmail.com")
         
-        # ID de tu Hoja Maestra
-        admin_cfg = st.secrets.get("admin", {})
-        
-        # Intentar varias keys por seguridad (case-sensitivity)
-        default_template = (
-            admin_cfg.get("template_id") or 
-            admin_cfg.get("TEMPLATE_ID") or 
-            st.secrets.get("TEMPLATE_ID") or 
-            ""
-        )
-        
-        # --- FALLBACK FINAL (Hardcoded) ---
-        # Si falla la lectura de secretos, usamos el ID conocido
+        # ID de la Plantilla Maestra: SOLO desde secrets (TEMPLATE_ID). Sin fallback en el código.
+        default_template = get_template_id()
         if not default_template:
-            default_template = "1aVT-swpTypgMC202AffTfV125Dyi8-a0Y6EdrrScXYM"
-
-        if not default_template:
-             # Si aún así falla (lo cual es imposible con el hardcode), mostramos todas las keys
-             st.warning(f"⚠️ Falta TB_ID. Keys globales: {list(st.secrets.keys())}")
+            st.warning("⚠️ Falta `TEMPLATE_ID` en secrets. Pegalo abajo o configuralo en secrets.toml.")
 
         # Input oculto o readonly si ya está en secrets
         template_id_input = st.text_input("ID Plantilla Maestra", value=default_template, type="password")

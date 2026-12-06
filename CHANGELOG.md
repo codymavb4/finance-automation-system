@@ -1,11 +1,24 @@
 # Changelog
 
+## [3.7.2] - 2026-12-06
+### Security
+- Removed the hardcoded super-admin email from `web_app.py`. Admin access now comes only from `ADMIN_EMAILS` / `ADMIN_EMAIL` in secrets.
+- Removed the hardcoded `TEMPLATE_ID` fallback from `admin_panel.py`.
+- Admin panel now re-checks admin rights before rendering (defense in depth).
+
+### Changed
+- New `src/services/secrets_helper.py` centralizes secrets loading (Streamlit secrets first, then environment variables), so the admin panel also works locally with `.env`.
+- Added `.streamlit/secrets.toml.example` documenting the expected structure.
+- README rewritten: the project is active again, with a public roadmap.
+
+### Fixed
+- Removed duplicated imports and a dead, partial `login_screen()` definition in `web_app.py`.
+- Fixed `.gitignore` line that had an inline comment (git does not support inline comments).
+- Removed a duplicated entry in this changelog.
+
 ## [3.7.1] - 2026-01-24
 ### Fixed
 
-- Fixed admin panel button visibility by refreshing `secrets.toml` with `[admin]` section.
-- Fixed admin panel button visibility by refreshing `secrets.toml` with `[admin]` section.
-- Fixed admin panel button visibility by refreshing `secrets.toml` with `[admin]` section.
 - Fixed admin panel button visibility by refreshing `secrets.toml` with `[admin]` section.
 - Added hardcoded fallback for super-admin email to ensure access.
 - Updated `web_app.py` and `admin_panel.py` to support structured secrets with mixed-case fallback keys.

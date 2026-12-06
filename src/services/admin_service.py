@@ -1,7 +1,7 @@
 import gspread
 from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
-import streamlit as st
+from src.services.secrets_helper import get_gcp_creds_dict
 
 # SCOPES necesarios para manipular archivos en Drive y Sheets
 SCOPES = [
@@ -13,7 +13,7 @@ SCOPES = [
 
 def get_drive_service():
     """Conecta con la API de Drive v3"""
-    creds_dict = dict(st.secrets["gcp_service_account"])
+    creds_dict = get_gcp_creds_dict()
     creds = Credentials.from_service_account_info(
         creds_dict,
         scopes=SCOPES
@@ -74,7 +74,7 @@ def clonar_hoja_cliente(nombre_cliente, email_cliente, template_id):
     """
     try:
         # 1. Autenticación con gspread
-        creds_dict = dict(st.secrets["gcp_service_account"])
+        creds_dict = get_gcp_creds_dict()
         creds = Credentials.from_service_account_info(
             creds_dict,
             scopes=SCOPES

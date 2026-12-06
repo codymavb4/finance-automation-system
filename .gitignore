@@ -1,7 +1,8 @@
 # --- Seguridad (CRÍTICO) ---
 .env
 .streamlit/secrets.toml
-**/*.toml  # Opcional: Bloquea todos los toml si quieres estar ultra seguro (excepto config.toml)
+# Bloquea cualquier secrets.toml en subcarpetas (git no admite comentarios en la misma línea)
+**/secrets.toml
 
 # --- Archivos de Python y Entorno ---
 __pycache__/

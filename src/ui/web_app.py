@@ -14,38 +14,8 @@ sys.path.insert(0, root_path)
 from src.settings import Settings
 from src.services.google_sheets import GoogleSheetClient
 from src.logic.analytics import FinancialAnalytics
-from src.settings import Settings
-from src.services.google_sheets import GoogleSheetClient
-from src.logic.analytics import FinancialAnalytics
 from src.services.authentication import FirebaseAuth
-
-# ...
-
-# --- PANTALLA DE LOGIN CON FIREBASE ---
-def login_screen():
-    st.markdown(render_header(), unsafe_allow_html=True)
-    st.markdown("---")
-    
-    # Inicializar el servicio de Auth
-    auth = FirebaseAuth()
-
-# ...
-
-    # --- TAB DE REGISTRO ---
-    with tab_signup:
-        with st.form("signup_form"):
-            st.write("Crea tu cuenta por primera vez:")
-            col_s1, col_s2 = st.columns(2)
-            with col_s1:
-                new_email = st.text_input("Email Nuevo:", placeholder="tucorreo@ejemplo.com").strip().lower()
-            new_pass = st.text_input("Crear Contraseña:", type="password", help="Mínimo 6 caracteres")
-            if st.form_submit_button("Crear Cuenta", use_container_width=True):
-                # 1. Validación Básica
-                if len(new_pass) < 6:
-                    st.error("⚠️ La contraseña debe tener al menos 6 caracteres.")
-                else:
-                    # 2. Creación en Firebase (Abierto - Freemium)
-                    res_reg = auth.register_user(new_email, new_pass)
+from src.services.secrets_helper import is_admin
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
@@ -330,7 +300,7 @@ def main():
         st.stop()
 
     # --- RENDER ADMIN PANEL IF ACTIVE ---
-    if st.session_state.get('show_admin_panel', False):
+    if st.session_state.get('show_admin_panel', False) and is_admin(st.session_state.get('user_email')):
         import src.ui.admin_panel as admin_module
         admin_module.render_admin_panel()
         st.stop() # Detenemos la ejecución para no mostrar el dashboard debajo
@@ -346,22 +316,8 @@ def main():
         # --- ADMIN LOGIN CHECK ---
         user_email = st.session_state.get('user_email', '').strip().lower()
 
-        # 1. Try structured section [admin]
-        admin_cfg = st.secrets.get("admin", {})
-        admin_email = admin_cfg.get("email", "").strip().lower()
-        
-        # 2. Fallback to top-level (legacy)
-        if not admin_email:
-            admin_email = st.secrets.get("ADMIN_EMAIL", "").strip().lower()
-
-        # 3. Hardcoded Fallback (Fail-safe for owner)
-        if not admin_email:
-             # Si falla la lectura de secretos, permitimos al super-admin por defecto
-             default_admin = "fgarciaarbe1973@gmail.com"
-             if user_email == default_admin:
-                 admin_email = default_admin
-
-        if admin_email and (user_email == admin_email):
+        # Lista de admins definida en secrets (ADMIN_EMAILS / ADMIN_EMAIL). Sin emails hardcodeados.
+        if is_admin(user_email):
             st.divider()
             if st.button("⚙️ Panel de Admin", use_container_width=True):
                 st.session_state['show_admin_panel'] = True
