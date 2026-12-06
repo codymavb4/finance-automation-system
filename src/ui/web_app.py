@@ -123,20 +123,30 @@ def buscar_hoja_cliente(email):
 
 
 # --- GESTIÓN DE DATOS ---
-# @st.cache_data(ttl=300, show_spinner=False)
-def load_data(sheet_name): 
+@st.cache_data(ttl=300, show_spinner=False)
+def _load_data_cached(sheet_name):
+    """Lee la hoja una vez cada 5 minutos por usuario. Si falla, no se guarda en caché."""
     conf = Settings()
-    conf.SHEET_NAME = sheet_name 
-    
+    conf.SHEET_NAME = sheet_name
     client = GoogleSheetClient(conf)
-    
+    return client.get_historical_data(), client.get_meta_memory()
+
+
+def load_data(sheet_name):
     try:
-        raw_data = client.get_historical_data()
-        meta_config = client.get_meta_memory()
-        return raw_data, meta_config
+        return _load_data_cached(sheet_name)
     except Exception as e:
         print(f"Error loading data: {e}")
         return [], []
+
+
+@st.cache_resource(show_spinner=False)
+def get_dolar_service():
+    """Una sola instancia compartida: su caché interna (1 h) evita llamar a DolarApi en cada clic."""
+    from src.services.dolar_api import DolarMarketService
+    return DolarMarketService()
+
+
 # --- PANTALLA DE LOGIN CON FIREBASE ---
 def login_screen():
     st.markdown(render_header(), unsafe_allow_html=True)
@@ -199,7 +209,7 @@ def login_screen():
                 with col_log2:
                     password_input = st.text_input("🔑 Contraseña:", type="password")
                 
-                submitted = st.form_submit_button("Entrar", use_container_width=True)
+                submitted = st.form_submit_button("Entrar", width="stretch")
                 
                 if submitted:
                     result = auth.login(email_input, password_input)
@@ -222,8 +232,6 @@ def login_screen():
                         sheet_id = buscar_hoja_cliente(email_input)
                         st.session_state['sheet_id'] = sheet_id
                         st.session_state['is_premium'] = bool(sheet_id)
-                        
-                        time.sleep(1)
                         st.rerun()
                     else:
                         err_msg = result["error"]
@@ -262,7 +270,7 @@ def login_screen():
                 with col_s1:
                     new_email = st.text_input("Email Nuevo:", placeholder="tucorreo@ejemplo.com").strip().lower()
                 new_pass = st.text_input("Crear Contraseña:", type="password", help="Mínimo 6 caracteres")
-                if st.form_submit_button("Crear Cuenta", use_container_width=True):
+                if st.form_submit_button("Crear Cuenta", width="stretch"):
                     # 1. Validación Básica
                     if len(new_pass) < 6:
                         st.error("⚠️ La contraseña debe tener al menos 6 caracteres.")
@@ -374,17 +382,17 @@ def main():
         # Lista de admins definida en secrets (ADMIN_EMAILS / ADMIN_EMAIL). Sin emails hardcodeados.
         if is_admin(user_email):
             st.divider()
-            if st.button("⚙️ Panel de Admin", use_container_width=True):
+            if st.button("⚙️ Panel de Admin", width="stretch"):
                 st.session_state['show_admin_panel'] = True
                 st.rerun()
 
-        if st.button("🔄 Recargar Datos", use_container_width=True):
+        if st.button("🔄 Recargar Datos", width="stretch"):
             st.cache_data.clear()
             st.rerun()
 
         st.divider()
         
-        if st.button("Cerrar Sesión", type="primary", use_container_width=True):
+        if st.button("Cerrar Sesión", type="primary", width="stretch"):
             st.session_state['authenticated'] = False
             st.session_state['user_email'] = None
             st.session_state['sheet_id'] = None
@@ -467,7 +475,8 @@ def main():
             
             m1, m2, m3 = st.columns(3)
             m1.caption(f"💰 **Faltan:** ${meta_data['monto_faltante']:,.0f}")
-            m2.caption(f"📅 **Días Restantes:** {meta_data['dias_restantes']}")
+            dias = meta_data['dias_restantes']
+            m2.caption(f"📅 **Días Restantes:** {dias}" if dias >= 0 else f"⌛ **Meta vencida** hace {-dias} días")
             m3.caption(f"📉 **Ahorro/Mes:** ${meta_data['ahorro_mensual_necesario']:,.0f}")
 
     st.markdown("---")
@@ -481,7 +490,7 @@ def main():
             dist_df = analytics.get_expense_distribution()
             if not dist_df.empty:
                 fig_pie = px.pie(dist_df, values='Monto', names='Categoría', title="Distribución de Gastos", hole=0.4)
-                st.plotly_chart(fig_pie, use_container_width=True)
+                st.plotly_chart(fig_pie, width="stretch")
         with c_chart2:
             evo_df = analytics.get_monthly_evolution_table()
             if not evo_df.empty:
@@ -490,14 +499,14 @@ def main():
                                  color_discrete_map={'Ingresos': '#00CC96', 'Gastos': '#EF553B'})
                 # Fix: Force categorical axis to prevent awkward time scaling with single points
                 fig_bar.update_xaxes(type='category')
-                st.plotly_chart(fig_bar, use_container_width=True)
+                st.plotly_chart(fig_bar, width="stretch")
 
     with tab2:
         c_tbl1, c_tbl2 = st.columns([1, 2])
         with c_tbl1:
             st.subheader("Top Gastos")
             top_exp = analytics.get_top_expenses()
-            st.dataframe(top_exp, use_container_width=True, hide_index=True, column_config={"Monto": st.column_config.NumberColumn(format="$%.0f")})
+            st.dataframe(top_exp, width="stretch", hide_index=True, column_config={"Monto": st.column_config.NumberColumn(format="$%.0f")})
 
             st.subheader("Resumen Fiscal (AFIP)")
             fiscal = analytics.get_fiscal_summary()
@@ -506,7 +515,7 @@ def main():
                     {"Concepto": "Total Facturado", "Monto": fiscal['total_facturado']},
                     {"Concepto": "Impuestos Pagados", "Monto": fiscal['impuestos_pagados']}
                 ]),
-                use_container_width=True, hide_index=True, column_config={"Monto": st.column_config.NumberColumn(format="$%.2f")}
+                width="stretch", hide_index=True, column_config={"Monto": st.column_config.NumberColumn(format="$%.2f")}
             )
 
         with c_tbl2:
@@ -514,7 +523,7 @@ def main():
             evo_table = analytics.get_monthly_evolution_table()
             st.dataframe(
                 evo_table, 
-                use_container_width=True, 
+                width="stretch", 
                 hide_index=True,
                 column_config={
                     "Ingresos": st.column_config.NumberColumn(format="$%.0f"),
@@ -529,7 +538,7 @@ def main():
         raw_tx = analytics.get_recent_transactions(500)
         st.dataframe(
             raw_tx.style.format({"Monto": lambda x: f"-${abs(x):.2f}" if x < 0 else f"${x:.2f}"}), 
-            use_container_width=True, 
+            width="stretch", 
             hide_index=True,
             column_config={
                 "Monto": st.column_config.NumberColumn(label="Monto"),
@@ -565,8 +574,7 @@ def main():
             st.info("No se detectaron activos en tu portafolio aún.")
         else:
             # 2. Obtener cotizaciones en vivo
-            from src.services.dolar_api import DolarMarketService
-            dolar_srv = DolarMarketService()
+            dolar_srv = get_dolar_service()
             
             # --- TICKER DE COTIZACIONES ---
             st.markdown("### 💵 Cotizaciones de Mercado (Referencia)")
@@ -684,7 +692,7 @@ def main():
                     "Rendimiento ($)": fmt_currency,
                     "Rendimiento (%)": "{:.2%}"
                 }), 
-                use_container_width=True,
+                width="stretch",
                 hide_index=True
             )
 

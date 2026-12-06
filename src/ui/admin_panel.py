@@ -57,7 +57,7 @@ def render_admin_panel():
                 st.warning("⚠️ Falta `TEMPLATE_ID` en secrets. Pegalo abajo o configuralo en secrets.toml.")
             template_id_input = st.text_input("ID Plantilla Maestra", value=default_template, type="password")
 
-        submitted = st.form_submit_button("🚀 Crear y Vincular", use_container_width=True)
+        submitted = st.form_submit_button("🚀 Crear y Vincular", width="stretch")
 
     if submitted:
         if not nombre or not email:
@@ -119,7 +119,7 @@ def render_admin_panel():
             # Convertir a DataFrame para visualización bonita
             df_trash = pd.DataFrame(items)
             if not df_trash.empty:
-                st.dataframe(df_trash[['name', 'mimeType']], use_container_width=True)
+                st.dataframe(df_trash[['name', 'mimeType']], width="stretch")
             
             st.warning("⚠️ ¡CUIDADO! Esta acción es irreversible.")
             
