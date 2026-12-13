@@ -1,60 +1,58 @@
 """
 Bot nocturno de EconoTotal (lo corre GitHub Actions todos los días a las 00:00 ART).
 
-Procesa el borrador de TODOS los clientes activos del Registro de Clientes
-(CLIENTS_REGISTRY_ID). No hay IDs de hojas escritos en el código.
+Procesa el borrador de TODOS los clientes activos. La lista de clientes sale de
+la capa de datos (DATA_BACKEND): hoy, el Registro de Clientes (CLIENTS_REGISTRY_ID).
+No hay IDs de hojas escritos en el código.
 """
 import os
 import sys
 import time
 
-import gspread
-
 from src.app import FinanceApp
 from src.settings import Settings
-from src.services.client_registry import ClientRegistry
+from src.data import obtener_repositorio
 from src.logic.private_content import describe_sources
 
 PAUSA_ENTRE_CLIENTES = 10  # segundos, para no pasar los límites de la API de Google
 
 
-def hojas_a_procesar(registry, template_id):
-    """Clientes activos, sin repetir hojas y sin la plantilla maestra."""
+def hojas_a_procesar(clientes, template_id):
+    """Clientes activos con hoja, sin repetir hojas y sin la plantilla maestra."""
     vistos = set()
-    for row in registry.active():
-        sheet_id = row["sheet_id"]
-        if sheet_id in vistos:
+    for cliente in clientes:
+        sheet_id = cliente.sheet_id
+        if not sheet_id or sheet_id in vistos:
             continue
         vistos.add(sheet_id)
         if template_id and sheet_id == template_id:
-            print(f"[{row.get('nombre') or sheet_id[:10]}] Omitido: es la plantilla maestra (TEMPLATE_ID).")
+            print(f"[{cliente.nombre or sheet_id[:10]}] Omitido: es la plantilla maestra (TEMPLATE_ID).")
             continue
-        yield row
+        yield cliente
 
 
 def run_automation() -> int:
     print(">>> Iniciando Protocolo de Automatización...")
     print(f">>> {describe_sources()}")  # muestra el ORIGEN del prompt, nunca su contenido
 
-    base = Settings()
-    registry = ClientRegistry(gspread.authorize(base.get_credentials()))
+    repo = obtener_repositorio()
     template_id = (os.getenv("TEMPLATE_ID") or "").strip()
 
-    clientes = list(hojas_a_procesar(registry, template_id))
+    clientes = list(hojas_a_procesar(repo.clientes_activos(), template_id))
     print(f">>> Clientes activos a procesar: {len(clientes)}")
 
     errores = 0
-    for i, row in enumerate(clientes):
-        nombre = row.get("nombre") or row.get("email") or row["sheet_id"][:10]
+    for i, cliente in enumerate(clientes):
+        nombre = cliente.etiqueta
         if i > 0:
             print(f"\n... Esperando ciclo de enfriamiento ({PAUSA_ENTRE_CLIENTES}s) ...")
             time.sleep(PAUSA_ENTRE_CLIENTES)
 
-        print(f"\n[{nombre}] Procesando... ID: {row['sheet_id'][:10]}***")
+        print(f"\n[{nombre}] Procesando... ID: {cliente.sheet_id[:10]}***")
         try:
             conf = Settings()
-            conf.SHEET_NAME = row["sheet_id"]
-            FinanceApp(custom_config=conf).run()
+            conf.SHEET_NAME = cliente.sheet_id
+            FinanceApp(custom_config=conf, repo=repo, cliente=cliente).run()
             print(f"[OK] {nombre}: Actualización completa.")
         except Exception as e:
             errores += 1

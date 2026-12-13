@@ -1,64 +1,59 @@
+from typing import Optional
+
 from src.settings import Settings
 from src.services.google_sheets import GoogleSheetClient
 from src.logic.processor import TransactionProcessor
+from src.data import Cliente, RepositorioDatos, obtener_repositorio
+from src.data.base import meta_desde_lista
+
 
 class FinanceApp:
-    # 🟢 NUEVO: Método Constructor para recibir la configuración manual
-    def __init__(self, custom_config=None):
-        if custom_config:
-            # Caso GitHub Actions: Usamos la config inyectada con el ID del cliente
-            self.config = custom_config
-        else:
-            # Caso Web App / Default: Creamos una nueva (leerá .env o secrets)
-            self.config = Settings()
+    """
+    Procesa el borrador de UN cliente: lo lee de su hoja de Google, lo pasa por
+    la IA y guarda el resultado en la capa de datos (Sheets o Postgres, según
+    DATA_BACKEND).
+    """
+
+    def __init__(self, custom_config=None, repo: Optional[RepositorioDatos] = None,
+                 cliente: Optional[Cliente] = None, borrador=None, processor=None):
+        # Bot (GitHub Actions): config inyectada con el ID del cliente.
+        # Uso local: Settings() lee .env o secrets.
+        self.config = custom_config or Settings()
+        self.repo = repo
+        self.cliente = cliente or Cliente(email="", sheet_id=self.config.SHEET_NAME)
+        self._borrador = borrador      # solo para tests
+        self._processor = processor    # solo para tests
 
     def run(self) -> None:
         print("🚀 Iniciando Sistema V3.7 (Arquitectura Sólida)...")
-        
-        # 1. Inicialización de Componentes
-        # 🟢 CAMBIO: Usamos la config guardada en el __init__
-        conf = self.config 
-        
-        sheets = GoogleSheetClient(conf)
-        processor = TransactionProcessor(conf)
+        conf = self.config
+        repo = self.repo or obtener_repositorio()
 
-        # 2. ETL (Extract, Transform, Load)
-        ws_borr, raw_rows = sheets.read_borrador()
-        
+        # El borrador es la ENTRADA: sigue en la hoja de Google del cliente
+        # (con cualquier DATA_BACKEND) hasta que exista la carga en el momento.
+        borrador = self._borrador or GoogleSheetClient(conf)
+        processor = self._processor or TransactionProcessor(conf)
+
+        ws_borr, raw_rows = borrador.read_borrador()
         meta_para_guardar = None
-        new_transactions_count = 0
 
         if raw_rows:
             clean_rows, metas = processor.process_batch(raw_rows)
-            
-            # Gestión de Meta (Last Win)
+
+            # Gestión de Meta: si hay varias, gana la última
             if metas:
-                # metas es una lista de listas: [['Name', 'Monto', 'Date'], ...]
-                # Tomamos la última encontrada como válida
-                # Como es una lista simple, la pasamos tal cual
-                meta_para_guardar = metas[-1] # ['Name', '5000', '2026-12-25']
-                print(f"🎯 Meta detectada: {meta_para_guardar}")
+                meta_para_guardar = meta_desde_lista(metas[-1])
+                print(f"🎯 Meta detectada: {metas[-1]}")
 
-            # Persistencia de Datos
             if clean_rows:
-                sheets.write_historico(clean_rows)
-                new_transactions_count = len(clean_rows)
-                print(f"✅ Gastos guardados: {new_transactions_count}")
-            
-            # Limpieza del Borrador
+                repo.guardar_movimientos(self.cliente, clean_rows)
+                print(f"✅ Gastos guardados: {len(clean_rows)}")
+
             if clean_rows or metas:
-                sheets.clean_borrador(ws_borr)
-        
-        # 3. Reporting (Integrado en Web App)
-        # La visualización se actualiza automáticamente en la próxima carga de Streamlit
+                borrador.clean_borrador(ws_borr)
 
-        # Pasamos la nueva meta detectada (si existe) para actualización inmediata
-        # dashboard.update_visuals(new_meta=meta_para_guardar)
-
-        # 4. Persistencia de Meta (Respaldo)
-        # Se guarda en Z1 *después* de que el dashboard ha sido recreado
         if meta_para_guardar:
-            print(f"💾 Respaldando configuración de meta...")
-            sheets.write_meta(meta_para_guardar)
+            print("💾 Guardando meta...")
+            repo.guardar_meta(self.cliente, meta_para_guardar)
 
         print("✅ Ejecución Finalizada Correctamente.")

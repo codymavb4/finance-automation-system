@@ -1,0 +1,116 @@
+"""
+Interfaz única de acceso a datos de EconoTotal (Fase 3, Paso 2).
+
+La app, el bot y el panel de admin piden y guardan datos SOLO a través de
+`RepositorioDatos`, sin saber dónde viven. Hay dos versiones:
+
+  - RepositorioSheets   (src/data/sheets.py):   Google Sheets, como hasta ahora
+  - RepositorioPostgres (Paso 2b):              Supabase
+
+Se elige con DATA_BACKEND = sheets | postgres (ver src/data/__init__.py).
+
+El borrador (lo que escribe el usuario en su hoja) NO es parte de esta interfaz:
+es la entrada de datos y sigue en Google Sheets en las dos versiones hasta que
+exista la carga en el momento (Paso 5).
+"""
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
+
+# Columnas de un movimiento, en el orden en que las arma processor._build_row
+# y en el que están en la pestaña Base_Datos_Historica.
+COLUMNAS_MOVIMIENTO = [
+    "Fecha_Registro", "Fecha_Movimiento", "Descripción", "Categoría", "Monto",
+    "Mes_Año", "Tipo_Activo", "Cantidad_Activo", "Cotizacion_Compra",
+]
+
+
+@dataclass(frozen=True)
+class Cliente:
+    """Un cliente de EconoTotal. `sheet_id` es su hoja de Google; `id`, su fila en Postgres."""
+    email: str
+    nombre: str = ""
+    estado: str = "activo"
+    sheet_id: Optional[str] = None
+    id: Optional[int] = None
+
+    @property
+    def etiqueta(self) -> str:
+        """Nombre para mostrar en logs, sin exponer IDs completos."""
+        return self.nombre or self.email or (self.sheet_id or "")[:10] or "?"
+
+    @property
+    def clave(self) -> str:
+        """Identificador estable para cachés."""
+        return f"{self.id or ''}|{self.email}|{self.sheet_id or ''}"
+
+
+@dataclass(frozen=True)
+class Meta:
+    nombre: str
+    monto: float
+    fecha: str = ""  # "AAAA-MM-DD" o vacío
+
+
+def parsear_monto(texto: Any) -> float:
+    """Monto de una meta tal como lo guardaba la hoja ("$5,000" -> 5000.0)."""
+    return float(str(texto).strip().replace("$", "").replace(",", ""))
+
+
+def meta_desde_lista(valores: List[Any]) -> Optional[Meta]:
+    """Meta a partir de [nombre, monto, fecha?] (lo que devuelve el processor)."""
+    valores = [str(v).strip() for v in valores if v is not None and str(v).strip()]
+    if len(valores) < 2:
+        return None
+    try:
+        return Meta(nombre=valores[0], monto=parsear_monto(valores[1]),
+                    fecha=valores[2] if len(valores) > 2 else "")
+    except ValueError:
+        return None
+
+
+def meta_como_filas(meta: Optional[Meta]) -> List[List[str]]:
+    """Formato que espera FinancialAnalytics (el mismo que tenía App_Config)."""
+    if meta is None:
+        return []
+    monto = int(meta.monto) if float(meta.monto).is_integer() else meta.monto
+    filas = [[meta.nombre], [str(monto)]]
+    if meta.fecha:
+        filas.append([meta.fecha])
+    return filas
+
+
+class RepositorioDatos(ABC):
+    """Lo que la app necesita de la capa de datos. Cada versión lo implementa igual."""
+
+    # ---------- Clientes ----------
+    @abstractmethod
+    def clientes_activos(self) -> List[Cliente]:
+        """Clientes que el bot tiene que procesar."""
+
+    @abstractmethod
+    def buscar_cliente_activo(self, email: str) -> Optional[Cliente]:
+        """Cliente activo con ese email (sin importar mayúsculas), o None."""
+
+    @abstractmethod
+    def agregar_cliente(self, email: str, nombre: str, sheet_id: Optional[str] = None,
+                        estado: str = "activo") -> None:
+        """Da de alta a un cliente. Error si el email ya existe."""
+
+    # ---------- Movimientos ----------
+    @abstractmethod
+    def leer_movimientos(self, cliente: Cliente) -> List[Dict[str, Any]]:
+        """Movimientos como dicts con las claves de COLUMNAS_MOVIMIENTO."""
+
+    @abstractmethod
+    def guardar_movimientos(self, cliente: Cliente, filas: List[List[Any]]) -> None:
+        """Agrega movimientos (cada fila en el orden de COLUMNAS_MOVIMIENTO)."""
+
+    # ---------- Metas ----------
+    @abstractmethod
+    def leer_meta(self, cliente: Cliente) -> Optional[Meta]:
+        """Meta vigente del cliente, o None."""
+
+    @abstractmethod
+    def guardar_meta(self, cliente: Cliente, meta: Meta) -> None:
+        """Reemplaza la meta vigente."""

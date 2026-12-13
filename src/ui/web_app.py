@@ -11,12 +11,11 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 root_path = os.path.abspath(os.path.join(current_dir, "../../"))
 sys.path.insert(0, root_path)
 
-from src.settings import Settings
-from src.services.google_sheets import GoogleSheetClient
 from src.logic.analytics import FinancialAnalytics
 from src.services.authentication import FirebaseAuth
-from src.services.secrets_helper import is_admin, get_gcp_creds_dict, get_setting
-from src.services.client_registry import ClientRegistry, get_registry_id
+from src.services.secrets_helper import is_admin, get_setting
+from src.data import obtener_repositorio
+from src.data.base import meta_como_filas
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
@@ -91,50 +90,36 @@ def verificacion_requerida() -> bool:
     return get_setting("REQUIRE_EMAIL_VERIFICATION").lower() not in ("false", "0", "no")
 
 
-# --- REGISTRO DE CLIENTES ---
+# --- CAPA DE DATOS (Sheets o Postgres según DATA_BACKEND) ---
 @st.cache_resource(show_spinner=False)
-def get_client_registry():
-    """Registro de Clientes (hoja de Google). None si CLIENTS_REGISTRY_ID no está configurado."""
-    if not get_registry_id():
-        return None
-    import gspread
-    from google.oauth2.service_account import Credentials
-    creds = Credentials.from_service_account_info(
-        get_gcp_creds_dict(),
-        scopes=["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"],
-    )
-    return ClientRegistry(gspread.authorize(creds))
-
-
-def buscar_hoja_cliente(email):
-    """ID de la hoja del cliente, o None si no tiene una asignada (usuario freemium)."""
-    registry = get_client_registry()
-    if registry is not None:
-        try:
-            return registry.sheet_for(email)
-        except Exception as e:
-            st.error(f"No se pudo leer el Registro de Clientes: {e}")
-            return None
-    # Compatibilidad: mientras no haya registro, se usa [clients] de secrets
+def get_repositorio():
+    """Una sola conexión a la capa de datos para toda la app."""
     try:
-        return st.secrets.get("clients", {}).get(email)
+        clientes_legacy = dict(st.secrets.get("clients", {}))
     except Exception:
+        clientes_legacy = {}
+    return obtener_repositorio(clientes_legacy=clientes_legacy)
+
+
+def buscar_cliente(email):
+    """Cliente activo con ese email, o None si no tiene datos asignados (usuario freemium)."""
+    try:
+        return get_repositorio().buscar_cliente_activo(email)
+    except Exception as e:
+        st.error(f"No se pudo leer la lista de clientes: {e}")
         return None
 
 
-# --- GESTIÓN DE DATOS ---
 @st.cache_data(ttl=300, show_spinner=False)
-def _load_data_cached(sheet_name):
-    """Lee la hoja una vez cada 5 minutos por usuario. Si falla, no se guarda en caché."""
-    conf = Settings()
-    conf.SHEET_NAME = sheet_name
-    client = GoogleSheetClient(conf)
-    return client.get_historical_data(), client.get_meta_memory()
+def _load_data_cached(clave, _cliente):
+    """Lee los datos una vez cada 5 minutos por usuario (la caché usa `clave`). Si falla, no se guarda."""
+    repo = get_repositorio()
+    return repo.leer_movimientos(_cliente), meta_como_filas(repo.leer_meta(_cliente))
 
 
-def load_data(sheet_name):
+def load_data(cliente):
     try:
-        return _load_data_cached(sheet_name)
+        return _load_data_cached(cliente.clave, cliente)
     except Exception as e:
         print(f"Error loading data: {e}")
         return [], []
@@ -228,10 +213,10 @@ def login_screen():
                         st.session_state['authenticated'] = True
                         st.session_state['user_email'] = email_input
                         
-                        # Verificar si es usuario Premium (tiene hoja asignada en el Registro de Clientes)
-                        sheet_id = buscar_hoja_cliente(email_input)
-                        st.session_state['sheet_id'] = sheet_id
-                        st.session_state['is_premium'] = bool(sheet_id)
+                        # Verificar si es usuario Premium (cliente activo en la capa de datos)
+                        cliente = buscar_cliente(email_input)
+                        st.session_state['cliente'] = cliente
+                        st.session_state['is_premium'] = cliente is not None
                         st.rerun()
                     else:
                         err_msg = result["error"]
@@ -357,8 +342,8 @@ def main():
 
     # --- ZONA PRIVADA (SOLO USUARIOS LOGUEADOS) ---
     
-    # 3. Soft-Lock: Si está autenticado pero NO tiene hoja asignada (Freemium)
-    if not st.session_state.get('sheet_id'):
+    # 3. Soft-Lock: Si está autenticado pero NO es cliente activo (Freemium)
+    if not st.session_state.get('cliente'):
         render_activation_screen()
         st.stop()
 
@@ -395,7 +380,7 @@ def main():
         if st.button("Cerrar Sesión", type="primary", width="stretch"):
             st.session_state['authenticated'] = False
             st.session_state['user_email'] = None
-            st.session_state['sheet_id'] = None
+            st.session_state['cliente'] = None
             st.session_state['show_admin_panel'] = False
             st.rerun()
 
@@ -404,8 +389,8 @@ def main():
     # Carga de Datos usando el ID de la sesión
     with st.spinner(f"Sincronizando datos de {st.session_state['user_email']}..."):
         try:
-            # Usamos el ID guardado en sesión
-            raw_data, meta_config = load_data(st.session_state['sheet_id'])
+            # Usamos el cliente guardado en sesión
+            raw_data, meta_config = load_data(st.session_state['cliente'])
             
             if raw_data is None: # Only error on None (failure), allow [] (empty sheet)
                 st.error("No se pudieron cargar los datos. Verifica conexión o permisos.")

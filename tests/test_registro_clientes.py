@@ -80,8 +80,12 @@ def test_bot_omite_plantilla_y_hojas_repetidas(monkeypatch):
     import importlib
     main = importlib.import_module("main")
 
+    from src.data.sheets import RepositorioSheets
+
     rows = ROWS + [["otro@gmail.com", "Dup", "HOJA_JUAN", "activo", ""],
                    ["", "Plantilla", "TPL", "activo", ""]]
     reg, _ = make(rows)
-    ids = [r["sheet_id"] for r in main.hojas_a_procesar(reg, "TPL")]
+    repo = RepositorioSheets(gspread_client=object())
+    repo._registry = reg
+    ids = [c.sheet_id for c in main.hojas_a_procesar(repo.clientes_activos(), "TPL")]
     assert ids == ["HOJA_JUAN", "HOJA_SIN_EMAIL"]

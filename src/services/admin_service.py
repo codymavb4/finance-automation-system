@@ -5,7 +5,7 @@ import requests
 from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
 from src.services.secrets_helper import get_gcp_creds_dict, get_setting
-from src.services.client_registry import ClientRegistry, get_registry_id
+from src.services.client_registry import get_registry_id
 
 # SCOPES necesarios para manipular archivos en Drive y Sheets
 SCOPES = [
@@ -183,8 +183,8 @@ def alta_cliente(nombre_cliente, email_cliente, template_id=None):
 
     if get_registry_id():
         try:
-            creds = Credentials.from_service_account_info(get_gcp_creds_dict(), scopes=SCOPES)
-            ClientRegistry(gspread.authorize(creds)).add(email_cliente, nombre_cliente, resultado["sheet_id"])
+            from src.data import obtener_repositorio
+            obtener_repositorio().agregar_cliente(email_cliente, nombre_cliente, resultado["sheet_id"])
         except Exception as e:
             resultado["warning"] = f"La hoja se creó pero no se pudo agregar al registro: {e}"
     return resultado
