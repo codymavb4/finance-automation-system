@@ -8,7 +8,7 @@ Capa de datos de EconoTotal. Uso:
 
 DATA_BACKEND (secrets o variable de entorno) elige dónde viven los datos:
   - "sheets"   (por defecto): Google Sheets, como hasta ahora
-  - "postgres": Supabase (Paso 2b)
+  - "postgres": Supabase (necesita DATABASE_URL)
 """
 from src.data.base import COLUMNAS_MOVIMIENTO, Cliente, Meta, RepositorioDatos  # noqa: F401
 
@@ -26,8 +26,7 @@ def backend_configurado() -> str:
 def obtener_repositorio(**kwargs) -> RepositorioDatos:
     backend = backend_configurado()
     if backend == "postgres":
-        raise NotImplementedError(
-            "DATA_BACKEND=postgres todavía no está disponible (llega en el Paso 2b). Usá 'sheets'."
-        )
+        from src.data.postgres import RepositorioPostgres
+        return RepositorioPostgres(**kwargs)
     from src.data.sheets import RepositorioSheets
     return RepositorioSheets(**kwargs)

@@ -1,0 +1,155 @@
+"""
+Tests de la versión Postgres de la capa de datos (Fase 3, Paso 2b).
+
+- Conversión hoja <-> tabla: siempre corren (sin red).
+- Contra Supabase: solo con ECONO_TEST_DB=1 y DATABASE_URL. Todo corre en una
+  transacción que se deshace al final: no queda nada guardado.
+
+    $env:ECONO_TEST_DB = "1"; & $py -m pytest tests/test_postgres.py -q
+"""
+import os
+import sys
+from datetime import date, datetime
+from decimal import Decimal
+
+import pytest
+import pytz
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from src.data.base import Cliente, Meta  # noqa: E402
+from src.data.postgres import (  # noqa: E402
+    RepositorioPostgres, _numero, fila_a_parametros, registro_a_movimiento,
+)
+
+TZ = pytz.timezone("America/Argentina/Buenos_Aires")
+
+# Fila tal como la arma processor._build_row
+FILA_GASTO = ["2026-12-05 14:30:00", "2026-12-05", "Supermercado Coto", "Supermercado", -15000.0,
+              "2026-12", "", "", ""]
+FILA_DOLARES = ["2026-12-06 10:00:00", "2026-12-06", "Compra Usd", "Ahorro e Inversion", -150000.0,
+                "2026-12", "Dolar Blue", 100.0, 1500.0]
+
+
+# ---------- Conversión (offline) ----------
+@pytest.mark.parametrize("texto,esperado", [
+    ("-15000", -15000.0), ("1500,5", 1500.5), ("1.234,56", 1234.56), ("$ 200", 200.0),
+    (42, 42.0), ("", None), (None, None),
+])
+def test_numero_de_celda(texto, esperado):
+    assert _numero(texto) == esperado
+
+
+def test_fila_de_gasto_a_columnas():
+    p = fila_a_parametros(FILA_GASTO)
+    assert p["cargado_en"] == TZ.localize(datetime(2026, 12, 5, 14, 30))
+    assert p["fecha_movimiento"] == date(2026, 12, 5)
+    assert p["monto"] == -15000.0
+    assert p["tipo_activo"] is None and p["cantidad"] is None and p["cotizacion"] is None
+
+
+def test_fila_de_dolares_a_columnas():
+    p = fila_a_parametros(FILA_DOLARES)
+    assert (p["tipo_activo"], p["cantidad"], p["cotizacion"]) == ("Dolar Blue", 100.0, 1500.0)
+
+
+def test_fila_corta_o_fecha_invalida():
+    assert fila_a_parametros(FILA_GASTO[:6])["tipo_activo"] is None  # filas viejas sin columnas de activo
+    with pytest.raises(ValueError, match="no reconocida"):
+        fila_a_parametros(["ayer"] + FILA_GASTO[1:])
+
+
+def test_registro_vuelve_con_el_formato_de_la_hoja():
+    r = {"cargado_en": TZ.localize(datetime(2026, 12, 6, 10, 0)).astimezone(pytz.utc),
+         "fecha_movimiento": date(2026, 12, 6), "descripcion": "Compra Usd", "categoria": "Ahorro",
+         "monto": Decimal("-150000.00"), "tipo_activo": "Dolar Blue",
+         "cantidad": Decimal("100.00000000"), "cotizacion": Decimal("1500.5000")}
+    assert registro_a_movimiento(r) == {
+        "Fecha_Registro": "2026-12-06 10:00:00", "Fecha_Movimiento": "2026-12-06",
+        "Descripción": "Compra Usd", "Categoría": "Ahorro", "Monto": "-150000", "Mes_Año": "2026-12",
+        "Tipo_Activo": "Dolar Blue", "Cantidad_Activo": "100", "Cotizacion_Compra": "1500.5",
+    }
+
+
+def test_cliente_sin_id_da_error_claro():
+    repo = RepositorioPostgres(dsn="postgresql://x@localhost/x")
+    with pytest.raises(ValueError, match="no tiene id"):
+        repo.leer_movimientos(Cliente(email="a@x.com"))
+
+
+def test_meta_sin_monto_no_se_guarda():
+    repo = RepositorioPostgres(dsn="postgresql://x@localhost/x")
+    with pytest.raises(ValueError, match="monto"):
+        repo.guardar_meta(Cliente(email="a@x.com", id=1), Meta("Nada", 0))
+
+
+# ---------- Contra Supabase (opcional, se deshace) ----------
+db = pytest.mark.skipif(
+    os.getenv("ECONO_TEST_DB") != "1",
+    reason="Prueba contra Supabase: activar con ECONO_TEST_DB=1",
+)
+
+
+@pytest.fixture
+def repo():
+    import psycopg
+    from dotenv import load_dotenv
+    load_dotenv()
+    conn = psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=20)
+    try:
+        with conn.transaction(force_rollback=True):
+            yield RepositorioPostgres(conexion=conn)
+    finally:
+        conn.close()
+
+
+@db
+def test_clientes_en_la_base(repo):
+    repo.agregar_cliente("Prueba-A@Test.com ", "A", "HOJA_A")
+    repo.agregar_cliente("prueba-b@test.com", "B", estado="pausado")
+    a = repo.buscar_cliente_activo("PRUEBA-A@test.com")
+    assert (a.email, a.nombre, a.sheet_id, a.estado) == ("prueba-a@test.com", "A", "HOJA_A", "activo")
+    assert a.id is not None
+    assert repo.buscar_cliente_activo("prueba-b@test.com") is None  # pausado
+    assert [c.email for c in repo.clientes_activos() if c.email.startswith("prueba-")] == ["prueba-a@test.com"]
+    with pytest.raises(ValueError, match="ya está"):
+        repo.agregar_cliente("prueba-a@test.com", "Otra vez")
+
+
+@db
+def test_movimientos_ida_y_vuelta(repo):
+    repo.agregar_cliente("prueba-a@test.com", "A")
+    repo.agregar_cliente("prueba-b@test.com", "B")
+    a = repo.buscar_cliente_activo("prueba-a@test.com")
+    b = repo.buscar_cliente_activo("prueba-b@test.com")
+    repo.guardar_movimientos(a, [FILA_DOLARES, FILA_GASTO])
+    repo.guardar_movimientos(b, [FILA_GASTO])
+    movs = repo.leer_movimientos(a)
+    assert [m["Descripción"] for m in movs] == ["Supermercado Coto", "Compra Usd"]  # por fecha
+    assert movs[0]["Monto"] == "-15000" and movs[0]["Tipo_Activo"] == ""
+    assert movs[0]["Fecha_Registro"] == "2026-12-05 14:30:00"
+    assert (movs[1]["Tipo_Activo"], movs[1]["Cantidad_Activo"], movs[1]["Cotizacion_Compra"]) == \
+        ("Dolar Blue", "100", "1500")
+    assert len(repo.leer_movimientos(b)) == 1
+
+
+@db
+def test_movimientos_con_error_no_guardan_nada(repo):
+    repo.agregar_cliente("prueba-a@test.com", "A")
+    a = repo.buscar_cliente_activo("prueba-a@test.com")
+    with pytest.raises(ValueError):
+        repo.guardar_movimientos(a, [FILA_GASTO, ["ayer"] + FILA_GASTO[1:]])
+    assert repo.leer_movimientos(a) == []
+
+
+@db
+def test_meta_nueva_reemplaza_y_deja_historial(repo):
+    repo.agregar_cliente("prueba-a@test.com", "A")
+    a = repo.buscar_cliente_activo("prueba-a@test.com")
+    assert repo.leer_meta(a) is None
+    repo.guardar_meta(a, Meta("Viaje", 5000, "2026-12-25"))
+    repo.guardar_meta(a, Meta("Auto", 8000000.5))
+    assert repo.leer_meta(a) == Meta("Auto", 8000000.5, "")
+    with repo._tx() as cur:
+        cur.execute("select count(*) as n from metas where usuario_id = %s", (a.id,))
+        assert cur.fetchone()["n"] == 2

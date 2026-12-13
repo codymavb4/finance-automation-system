@@ -69,9 +69,18 @@ def test_backend_invalido_avisa(sin_secrets, monkeypatch):
         data.obtener_repositorio()
 
 
-def test_postgres_todavia_no_disponible(sin_secrets, monkeypatch):
+def test_elige_postgres_sin_conectarse_todavia(sin_secrets, monkeypatch):
+    from src.data.postgres import RepositorioPostgres
     monkeypatch.setenv("DATA_BACKEND", "Postgres")
-    with pytest.raises(NotImplementedError, match="2b"):
+    # clientes_legacy (lo pasa el dashboard) se ignora en Postgres
+    repo = data.obtener_repositorio(dsn="postgresql://x@localhost/x", clientes_legacy={})
+    assert isinstance(repo, RepositorioPostgres)
+
+
+def test_postgres_sin_database_url_avisa(sin_secrets, monkeypatch):
+    monkeypatch.setenv("DATA_BACKEND", "postgres")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(ValueError, match="DATABASE_URL"):
         data.obtener_repositorio()
 
 

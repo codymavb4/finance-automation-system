@@ -5,7 +5,7 @@ La app, el bot y el panel de admin piden y guardan datos SOLO a través de
 `RepositorioDatos`, sin saber dónde viven. Hay dos versiones:
 
   - RepositorioSheets   (src/data/sheets.py):   Google Sheets, como hasta ahora
-  - RepositorioPostgres (Paso 2b):              Supabase
+  - RepositorioPostgres (src/data/postgres.py): Supabase
 
 Se elige con DATA_BACKEND = sheets | postgres (ver src/data/__init__.py).
 
