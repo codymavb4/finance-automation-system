@@ -58,14 +58,25 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 - [x] Verificación de email en el registro
 - [x] Migración al SDK `google-genai`
 
-**Fase 2 — Mostrarlo**
+**Fase 3 — Base de datos, API y app web 🔄 (en curso)**
+
+Hoy cada cliente es una hoja de Google Sheets y el bot procesa los movimientos una vez por día. El objetivo es pasar a una base de datos real, con carga en el momento desde una app propia.
+
+- [x] Proyecto en Supabase (PostgreSQL)
+- [x] Tablas con seguridad por fila: cada usuario solo puede leer y modificar sus propios datos ([`db/schema.sql`](db/schema.sql))
+- [ ] Capa de acceso a datos: la misma app funciona sobre Sheets o sobre Postgres según una variable, sin romper nada
+- [ ] Migración de las hojas actuales a la base, comparando cantidades y totales por cliente
+- [ ] Corte: la app y el bot pasan a usar la base (las hojas quedan unas semanas de respaldo)
+- [ ] API con FastAPI: cada movimiento se procesa y se guarda al instante, con la cotización de ese momento
+- [ ] App web en React: carga tipo chat, dashboard, historial, patrimonio, metas y panel de admin
+- [ ] Publicación de la API y de la app nueva
+- [ ] Limpieza: sin Apps Script, plantillas ni Registro de Clientes en hojas
+
+**Fase 2 — Mostrarlo** *(después de la Fase 3, para mostrar la app nueva)*
 - [ ] Cuenta demo con datos ficticios, capturas y GIF en este README
 
-**Fase 3 — Base de datos**
-- [ ] Capa de acceso a datos para migrar de Google Sheets a una base SQL en la nube sin romper nada
-
 **Fase 4 — Más formas de cargar movimientos**
-- [ ] Bot de Telegram con audios: dictás el gasto y queda registrado
+- [ ] Bot de Telegram con audios: dictás el gasto y queda registrado (usa la API de la Fase 3)
 
 ## 👥 Registro y alta de clientes
 
