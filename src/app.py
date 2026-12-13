@@ -51,6 +51,11 @@ class FinanceApp:
 
             if clean_rows or metas:
                 borrador.clean_borrador(ws_borr)
+                # Metas que la IA no pudo interpretar: vuelven al borrador para corregirlas
+                pendientes = getattr(processor, "metas_pendientes", [])
+                if pendientes:
+                    borrador.devolver_al_borrador(ws_borr, pendientes)
+                    print(f"⚠️ {len(pendientes)} meta(s) sin monto válido: quedaron en el borrador.")
 
         if meta_para_guardar:
             print("💾 Guardando meta...")

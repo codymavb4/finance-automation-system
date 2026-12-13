@@ -9,7 +9,7 @@ Versión Google Sheets de la capa de datos: envuelve el código que ya funcionab
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional
 
-from src.data.base import Cliente, Meta, RepositorioDatos, meta_desde_lista
+from src.data.base import COLUMNAS_MOVIMIENTO, Cliente, Meta, RepositorioDatos, meta_desde_lista
 
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
@@ -109,7 +109,8 @@ class RepositorioSheets(RepositorioDatos):
 
     def guardar_movimientos(self, cliente: Cliente, filas: List[List[Any]]) -> None:
         if filas:
-            self._hoja(cliente).write_historico(filas)
+            n = len(COLUMNAS_MOVIMIENTO)  # la hoja no tiene columnas para hora de carga ni texto original
+            self._hoja(cliente).write_historico([list(f)[:n] for f in filas])
 
     # ---------- Metas ----------
     def leer_meta(self, cliente: Cliente) -> Optional[Meta]:

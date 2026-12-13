@@ -23,6 +23,10 @@ COLUMNAS_MOVIMIENTO = [
     "Fecha_Registro", "Fecha_Movimiento", "Descripción", "Categoría", "Monto",
     "Mes_Año", "Tipo_Activo", "Cantidad_Activo", "Cotizacion_Compra",
 ]
+# Columnas que el processor agrega al final y que solo guarda la base de datos
+# (la hoja se queda con las 9 de arriba).
+COLUMNAS_EXTRA = ["Cargado_En", "Texto_Original"]
+COLUMNAS_FILA = COLUMNAS_MOVIMIENTO + COLUMNAS_EXTRA
 
 
 @dataclass(frozen=True)
@@ -63,10 +67,12 @@ def meta_desde_lista(valores: List[Any]) -> Optional[Meta]:
     if len(valores) < 2:
         return None
     try:
-        return Meta(nombre=valores[0], monto=parsear_monto(valores[1]),
-                    fecha=valores[2] if len(valores) > 2 else "")
+        monto = parsear_monto(valores[1])
     except ValueError:
         return None
+    if monto <= 0:
+        return None
+    return Meta(nombre=valores[0], monto=monto, fecha=valores[2] if len(valores) > 2 else "")
 
 
 def meta_como_filas(meta: Optional[Meta]) -> List[List[str]]:
@@ -104,7 +110,7 @@ class RepositorioDatos(ABC):
 
     @abstractmethod
     def guardar_movimientos(self, cliente: Cliente, filas: List[List[Any]]) -> None:
-        """Agrega movimientos (cada fila en el orden de COLUMNAS_MOVIMIENTO)."""
+        """Agrega movimientos (cada fila en el orden de COLUMNAS_FILA; las columnas extra son opcionales)."""
 
     # ---------- Metas ----------
     @abstractmethod

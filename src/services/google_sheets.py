@@ -63,6 +63,11 @@ class GoogleSheetClient:
         ws.clear()
         ws.update(values=[["DATA PROCESADA - Pegar nuevos datos aquí..."]], range_name='A1')
 
+    def devolver_al_borrador(self, ws: gspread.Worksheet, textos: List[str]) -> None:
+        """Vuelve a escribir en el borrador textos que no se pudieron procesar (ej: metas inválidas)."""
+        if textos:
+            ws.append_rows([[t] for t in textos], value_input_option="RAW")
+
     def get_historical_data(self) -> List[dict]:
         ws = self.get_worksheet("Base_Datos_Historica")
         # Use get_all_values and manual parsing to avoid "duplicate header" errors 

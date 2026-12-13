@@ -22,6 +22,10 @@ NIGHTLY_CUTOFF_HOURS = 6
 _META_RE = re.compile(r"^\s*META\b", re.IGNORECASE)
 
 
+class ErrorProcesamiento(Exception):
+    """La IA no pudo procesar el borrador completo: no se guarda nada y el borrador queda intacto."""
+
+
 class TransactionProcessor:
     def __init__(self, config):
         self.config = config
@@ -73,14 +77,27 @@ class TransactionProcessor:
 
     # ---------- Proceso principal ----------
     def process_batch(self, raw_rows: List[List[Any]]) -> Tuple[List[List[Any]], List[List[Any]]]:
+        """
+        Devuelve (movimientos, metas).
+          - movimientos: filas en el orden de COLUMNAS_FILA (src/data/base.py)
+          - metas: [nombre, monto, fecha] solo las válidas
+        Si la IA no procesa TODOS los movimientos, lanza ErrorProcesamiento: es
+        preferible reintentar la noche siguiente que guardar datos incorrectos.
+        Las metas que no se pudieron interpretar quedan en self.metas_pendientes
+        (textos) para devolverlas al borrador.
+        """
+        from src.data.base import meta_desde_lista
+
         clean_rows: List[List[Any]] = []
         metas: List[List[Any]] = []
+        self.metas_pendientes: List[str] = []
         items_for_llm: List[Dict[str, Any]] = []
         goals_for_llm: List[str] = []
 
         now = self._now()
         fallback_dt = self._fallback_datetime(now)
         row_dates: Dict[int, datetime] = {}
+        row_has_ts: Dict[int, bool] = {}
 
         for row in raw_rows:
             if not any(row):
@@ -101,69 +118,89 @@ class TransactionProcessor:
 
             item_id = len(items_for_llm)
             row_dates[item_id] = ts or fallback_dt
+            row_has_ts[item_id] = ts is not None
             items_for_llm.append({"id": item_id, "texto": text_content})
 
-        sin_hora = sum(1 for i in row_dates if row_dates[i] is fallback_dt)
+        sin_hora = sum(1 for i in row_has_ts if not row_has_ts[i])
         if sin_hora:
             print(f"[INFO] {sin_hora} movimiento(s) sin marca de hora: se registran con fecha {fallback_dt:%Y-%m-%d}.")
 
-        # --- 1. PROCESAR GASTOS ---
-        ai_results: List[Dict[str, Any]] = []
+        # --- 1. MOVIMIENTOS: todos o ninguno ---
         if items_for_llm:
+            if not self.llm_parser.is_active():
+                raise ErrorProcesamiento("Falta GEMINI_API_KEY: no se puede procesar el borrador.")
+            print(f"[INFO] Procesando {len(items_for_llm)} items...")
             try:
-                print(f"[INFO] Procesando {len(items_for_llm)} items...")
-                if self.llm_parser.is_active():
-                    ai_results = self.llm_parser.parse_batch(items_for_llm)
-                else:
-                    print("[WARN] LLM Off. Usando Regex.")
+                ai_results = self.llm_parser.parse_batch(items_for_llm)
             except Exception as e:
-                print(f"[ERROR] Error IA: {e}")
-
+                raise ErrorProcesamiento(f"Error de la IA: {e}") from e
             if not ai_results:
-                for item in items_for_llm:
-                    fallback_row = self._fallback_parse_raw(item["texto"])
-                    if fallback_row:
-                        fallback_row["id"] = item["id"]
-                        ai_results.append(fallback_row)
+                raise ErrorProcesamiento("La IA no devolvió resultados (¿caída o límite de uso?).")
 
-            same_length = len(ai_results) == len(items_for_llm)
+            ids = self._ids_devueltos(ai_results, len(items_for_llm))
+            faltan = [i for i in range(len(items_for_llm)) if i not in ids]
+            if faltan:
+                raise ErrorProcesamiento(
+                    f"La IA no devolvió {len(faltan)} de {len(items_for_llm)} movimiento(s): no se guarda nada."
+                )
 
             for idx, res in enumerate(ai_results):
+                item_id = self._resolve_id(res, idx, len(ai_results) == len(items_for_llm))
+                if item_id not in row_dates:
+                    raise ErrorProcesamiento(f"La IA devolvió un id que no existe ({item_id}): no se guarda nada.")
                 try:
-                    mov_dt = self._resolve_date(res, idx, same_length, row_dates, fallback_dt)
-                    clean_rows.append(self._build_row(res, mov_dt, now))
+                    clean_rows.append(self._build_row(
+                        res, row_dates[item_id], now,
+                        hora_carga=row_dates[item_id] if row_has_ts[item_id] else None,
+                        texto=items_for_llm[item_id]["texto"],
+                    ))
                 except Exception as e:
-                    print(f"❌ Error row: {res} - {e}")
+                    raise ErrorProcesamiento(f"Resultado de la IA inválido ({e}): no se guarda nada.") from e
 
-        # --- 2. PROCESAR METAS ---
-        if goals_for_llm and self.llm_parser.is_active():
-            print(f"[INFO] Analizando {len(goals_for_llm)} metas con IA...")
-            parsed_goals = self.llm_parser.parse_goals(goals_for_llm)
-
+        # --- 2. METAS: solo las válidas; si ninguna sirve, el texto vuelve al borrador ---
+        if goals_for_llm:
+            parsed_goals = []
+            if self.llm_parser.is_active():
+                print(f"[INFO] Analizando {len(goals_for_llm)} metas con IA...")
+                try:
+                    parsed_goals = self.llm_parser.parse_goals(goals_for_llm) or []
+                except Exception as e:
+                    print(f"[WARN] Error de la IA con las metas: {e}")
             for g in parsed_goals:
-                metas.append([
-                    g.get("nombre", "Meta"),
-                    g.get("monto", 0),
-                    g.get("fecha", "")
-                ])
+                valores = [g.get("nombre", ""), g.get("monto", ""), g.get("fecha", "")]
+                if meta_desde_lista(valores):
+                    metas.append(valores)
+            if not metas:
+                self.metas_pendientes = list(goals_for_llm)
+                print(f"[WARN] {len(goals_for_llm)} meta(s) sin nombre o monto válido: quedan en el borrador.")
 
         return clean_rows, metas
 
-    def _resolve_date(self, res: Dict[str, Any], idx: int, same_length: bool,
-                      row_dates: Dict[int, datetime], fallback_dt: datetime) -> datetime:
-        """Fecha del movimiento: por el "id" que devuelve la IA; si falta, por posición."""
-        raw_id = res.get("id")
-        try:
-            item_id = int(raw_id)
-            if item_id in row_dates:
-                return row_dates[item_id]
-        except (TypeError, ValueError):
-            pass
-        if same_length and idx in row_dates:
-            return row_dates[idx]
-        return fallback_dt
+    @staticmethod
+    def _ids_devueltos(results: List[Dict[str, Any]], n_items: int) -> set:
+        """Ids de entrada cubiertos por la IA (si no devolvió ids, se asume el orden)."""
+        ids = set()
+        for r in results:
+            try:
+                ids.add(int(r.get("id")))
+            except (TypeError, ValueError):
+                pass
+        if not ids and len(results) == n_items:
+            return set(range(n_items))
+        return ids
 
-    def _build_row(self, res: Dict[str, Any], mov_dt: datetime, now: datetime) -> List[Any]:
+    @staticmethod
+    def _resolve_id(res: Dict[str, Any], idx: int, same_length: bool) -> int:
+        """Id del texto de origen: el que devuelve la IA; si falta, por posición."""
+        try:
+            return int(res.get("id"))
+        except (TypeError, ValueError):
+            if same_length:
+                return idx
+            raise ErrorProcesamiento("La IA devolvió un movimiento sin id: no se sabe de qué texto salió.")
+
+    def _build_row(self, res: Dict[str, Any], mov_dt: datetime, now: datetime,
+                   hora_carga: Optional[datetime] = None, texto: str = "") -> List[Any]:
         raw_amount = float(res.get("amount", res.get("monto", 0.0)))
         tipo = res.get("tipo", "Gasto")
         signo = 1 if tipo == "Ingreso" else -1
@@ -192,7 +229,8 @@ class TransactionProcessor:
                     mov_dt.date(), rate_type, "venta", today=now.date()
                 )
                 if cotizacion_compra <= 0:
-                    cotizacion_compra = 1.0  # Safety fallback
+                    # Antes se usaba 1.0 y "100 dólares" quedaban como $100: mejor reintentar
+                    raise ValueError(f"no hay cotización '{rate_type}' para el {mov_dt:%Y-%m-%d}")
 
             # 2. Cantidad y costo en pesos
             if input_currency == "USD":
@@ -209,9 +247,13 @@ class TransactionProcessor:
             res.get("categoria", "Varios"),
             monto_final_ars * signo,              # Siempre en pesos para el flujo de caja
             mov_dt.strftime("%Y-%m"),             # Mes_Año del movimiento
-            "USD" if is_invest else "",
-            cantidad if is_invest else "",
-            cotizacion_compra if is_invest else ""
+            # Activo real ("Dolar Blue", "Dolar MEP", "CEDEAR"...): el dashboard valúa cada uno con su cotización
+            (str(tipo_activo).strip() or "USD") if is_invest and tipo_activo else "",
+            cantidad if is_invest and tipo_activo else "",
+            cotizacion_compra if is_invest and tipo_activo else "",
+            # Solo para la base de datos (la hoja guarda las 9 primeras):
+            hora_carga.strftime("%Y-%m-%d %H:%M:%S") if hora_carga else "",  # Cargado_En: hora real de carga
+            texto,                                                             # Texto_Original
         ]
 
     def _extract_meta(self, row: List[Any]) -> Optional[List[str]]:
@@ -239,36 +281,3 @@ class TransactionProcessor:
                 except Exception:
                     return None
         return None
-
-    def _fallback_parse_raw(self, text: str) -> Dict[str, Any]:
-        try:
-            matches = re.finditer(r'(?:\$)?(\d+(?:[.,]\d+)?)', text)
-            candidates = []
-            
-            for match in matches:
-                num_str = match.group(1)
-                clean_num = num_str.replace('.', '').replace(',', '.') if ',' in num_str and '.' in num_str else num_str.replace(',', '.')
-                try:
-                    val = float(clean_num)
-                    if not (2020 < val < 2030):
-                        candidates.append((val, match.group(0)))
-                except: pass
-            
-            if not candidates:
-                return {}
-
-            candidates.sort(key=lambda x: x[0], reverse=True)
-            best_val, best_str = candidates[0]
-            
-            desc = text.replace(best_str, '', 1).strip()
-            desc = re.sub(r'\s+', ' ', desc).strip()
-            if not desc: desc = "Gasto Varios"
-
-            return {
-                "descripcion": desc,
-                "monto": best_val,
-                "categoria": "Varios (Fallback)",
-                "tipo": "Gasto"
-            }
-        except Exception:
-            return {}

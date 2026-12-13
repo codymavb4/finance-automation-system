@@ -123,7 +123,12 @@ def test_movimientos_ida_y_vuelta(repo):
     a = repo.buscar_cliente_activo("prueba-a@test.com")
     b = repo.buscar_cliente_activo("prueba-b@test.com")
     repo.guardar_movimientos(a, [FILA_DOLARES, FILA_GASTO])
-    repo.guardar_movimientos(b, [FILA_GASTO])
+    repo.guardar_movimientos(b, [FILA_GASTO + ["2026-12-05 09:15:00", "súper 15 lucas"]])
+    with repo._tx() as cur:
+        cur.execute("select cargado_en, texto_original from movimientos where usuario_id = %s", (b.id,))
+        r = cur.fetchone()
+    assert r["texto_original"] == "súper 15 lucas"
+    assert r["cargado_en"].astimezone(TZ).strftime("%Y-%m-%d %H:%M") == "2026-12-05 09:15"
     movs = repo.leer_movimientos(a)
     assert [m["Descripción"] for m in movs] == ["Supermercado Coto", "Compra Usd"]  # por fecha
     assert movs[0]["Monto"] == "-15000" and movs[0]["Tipo_Activo"] == ""

@@ -16,7 +16,7 @@ from typing import Any, Dict, Iterator, List, Optional
 
 import pytz
 
-from src.data.base import COLUMNAS_MOVIMIENTO, Cliente, Meta, RepositorioDatos
+from src.data.base import COLUMNAS_FILA, Cliente, Meta, RepositorioDatos
 
 TZ = pytz.timezone("America/Argentina/Buenos_Aires")
 ORIGENES = ("migracion", "bot", "app", "api")
@@ -69,11 +69,15 @@ def _fecha(valor: Any) -> date:
 
 
 def fila_a_parametros(fila: List[Any]) -> Dict[str, Any]:
-    """Fila en el orden de COLUMNAS_MOVIMIENTO -> columnas de la tabla movimientos."""
-    valores = dict(zip(COLUMNAS_MOVIMIENTO, list(fila) + [""] * (len(COLUMNAS_MOVIMIENTO) - len(fila))))
+    """Fila en el orden de COLUMNAS_FILA -> columnas de la tabla movimientos."""
+    valores = dict(zip(COLUMNAS_FILA, list(fila) + [""] * (len(COLUMNAS_FILA) - len(fila))))
     tipo_activo = None if _vacio(valores["Tipo_Activo"]) else str(valores["Tipo_Activo"]).strip()
+    # Hora real de carga (Apps Script); si no está, la de procesamiento (filas viejas / sin marca)
+    cargado = valores["Cargado_En"] if not _vacio(valores["Cargado_En"]) else valores["Fecha_Registro"]
+    texto = None if _vacio(valores["Texto_Original"]) else str(valores["Texto_Original"]).strip()
     return {
-        "cargado_en": _fecha_hora(valores["Fecha_Registro"]),
+        "texto_original": texto,
+        "cargado_en": _fecha_hora(cargado),
         "fecha_movimiento": _fecha(valores["Fecha_Movimiento"]),
         "descripcion": str(valores["Descripción"]).strip() or "Sin Descripción",
         "categoria": str(valores["Categoría"]).strip() or "Varios",
@@ -194,9 +198,9 @@ class RepositorioPostgres(RepositorioDatos):
         with self._tx() as cur:
             cur.executemany(
                 "insert into movimientos (usuario_id, cargado_en, fecha_movimiento, descripcion, categoria, "
-                "monto, tipo_activo, cantidad, cotizacion, origen) values (%(usuario_id)s, %(cargado_en)s, "
-                "%(fecha_movimiento)s, %(descripcion)s, %(categoria)s, %(monto)s, %(tipo_activo)s, "
-                "%(cantidad)s, %(cotizacion)s, %(origen)s)",
+                "monto, tipo_activo, cantidad, cotizacion, texto_original, origen) values (%(usuario_id)s, "
+                "%(cargado_en)s, %(fecha_movimiento)s, %(descripcion)s, %(categoria)s, %(monto)s, "
+                "%(tipo_activo)s, %(cantidad)s, %(cotizacion)s, %(texto_original)s, %(origen)s)",
                 parametros,
             )
 
@@ -213,7 +217,7 @@ class RepositorioPostgres(RepositorioDatos):
         return Meta(nombre=r["nombre"], monto=float(r["monto_objetivo"]), fecha=fecha)
 
     def guardar_meta(self, cliente: Cliente, meta: Meta) -> None:
-        if not meta.monto or meta.monto <= 0:
+        if not meta.monto or meta.monto <= 0:  # meta_desde_lista ya las filtra; esto es por si acaso
             raise ValueError(f"La meta '{meta.nombre}' no tiene un monto válido ({meta.monto}).")
         fecha = _fecha(meta.fecha) if meta.fecha else None
         usuario_id = self._id(cliente)
