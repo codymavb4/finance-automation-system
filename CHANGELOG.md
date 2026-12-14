@@ -1,6 +1,15 @@
 # Changelog
 
-## [Unreleased] - Phase 3, Step 2c
+## [Unreleased] - Phase 3, Step 3
+### Added
+- `scripts/migrar_a_supabase.py`: copies clients, movements and goals from Google Sheets to Supabase, one transaction per client. Dry run by default (copies, compares and rolls back); `--aplicar` commits. Compares count, amount totals, asset quantities and the goal between sheet and database; a mismatch rolls that client back. Re-runnable until the cut-over (Step 4): it replaces the client's `migracion` rows and never touches rows loaded directly on the database.
+- Old rows stored as `USD` get their real dollar name only when the description says it ("Compra Dolares Oficial" → `Dolar Oficial`).
+- Applied on 2026-12-14: 4 clients, 20 movements, totals match.
+
+### Fixed
+- The nightly bot failed because Google retired the `gemini-flash-latest` alias. The model is now pinned (`gemini-3.8-flash`), can be changed with the repository variable `GEMINI_MODEL`, and Gemini errors show their real cause in the log.
+
+## Phase 3, Step 2c
 ### Added
 - **Asset symbol:** CEDEARs and crypto are stored with their symbol (`AAPL`, `BTC`) in a new `Simbolo` column (column J of `Base_Datos_Historica`, `simbolo` in the database). Old sheets get the J1 header automatically; an existing header in J is never overwritten.
 - **Sales:** "vendí 50 dólares" is stored with a negative quantity and a positive amount, using the dealer's buy price. Holdings subtract sales at average cost.

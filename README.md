@@ -14,7 +14,7 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 ## ✨ Qué hace
 
 * **💬 Carga en lenguaje natural:** entiende jerga argentina ("lucas", "palo", "gambas") y decide la categoría por contexto, no solo por palabras clave.
-* **💱 Dólar y activos:** detecta compras de dólar oficial, blue y MEP, CEDEARs y cripto, y las valúa con cotizaciones de [DolarApi](https://dolarapi.com). *Por ahora los CEDEARs y la cripto se valúan al dólar blue; la valuación por símbolo (AAPL, BTC) llega con la Fase 3.*
+* **💱 Dólar y activos:** detecta compras de dólar oficial, blue y MEP, CEDEARs y cripto, y las valúa con cotizaciones de [DolarApi](https://dolarapi.com). *Cada CEDEAR y cripto se guarda con su símbolo (AAPL, BTC) y sus unidades. Hasta que llegue su cotización por símbolo se muestran a lo que pagaste: nunca con un precio inventado.*
 * **📈 Patrimonio en tiempo real:** compara lo que pagaste contra el valor de hoy y muestra la ganancia o pérdida.
 * **🎯 Metas:** "META: Auto nuevo, 8000000, diciembre" crea un objetivo con seguimiento de progreso.
 * **👥 Multi-usuario:** cada cliente tiene su propia hoja privada. El alta desde el panel de admin crea la hoja, la comparte y anota al cliente en el Registro de Clientes en un solo paso.
@@ -65,9 +65,10 @@ Hoy cada cliente es una hoja de Google Sheets y el bot procesa los movimientos u
 - [x] Proyecto en Supabase (PostgreSQL)
 - [x] Tablas con seguridad por fila: cada usuario solo puede leer y modificar sus propios datos ([`db/schema.sql`](db/schema.sql))
 - [x] Capa de acceso a datos: la misma app funciona sobre Sheets o sobre Postgres según una variable, sin romper nada
-- [ ] Migración de las hojas actuales a la base, comparando cantidades y totales por cliente
+- [x] Migración de las hojas actuales a la base, comparando cantidades y totales por cliente ([`scripts/migrar_a_supabase.py`](scripts/migrar_a_supabase.py))
 - [ ] Corte: la app y el bot pasan a usar la base (las hojas quedan unas semanas de respaldo)
-- [ ] Valuación real de CEDEARs y cripto: cada activo con su símbolo (AAPL, BTC), ventas que restan de la tenencia y precio con fuente y hora visibles
+- [x] Cada activo con su símbolo (AAPL, BTC) y sus unidades reales; las ventas restan de la tenencia a costo promedio
+- [ ] Precio real de CEDEARs y cripto por símbolo, con fuente y hora visibles
 - [ ] API con FastAPI: cada movimiento se procesa y se guarda al instante, con la cotización de ese momento
 - [ ] App web en React, pensada primero para el celular: carga tipo chat, dashboard con gráficos nuevos, historial con filtros y exportación a CSV o Excel, patrimonio, metas y panel de admin
 - [ ] Feedback de beta testers: "¿Te está gustando?", bandeja de sugerencias y errores, botón "No es lo que quise decir" en cada movimiento y aviso cuando se implementa una sugerencia
