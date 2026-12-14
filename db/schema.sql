@@ -85,14 +85,16 @@ create table movimientos (
     categoria         text not null,
     monto             numeric(16, 2) not null, -- en pesos: negativo = gasto, positivo = ingreso
     tipo_activo       text,                    -- 'Dolar Blue', 'Dolar MEP', 'CEDEAR', 'Crypto'... (NULL si no es inversión)
-    cantidad          numeric(24, 8),          -- unidades del activo (8 decimales para cripto)
-    cotizacion        numeric(16, 4),          -- precio por unidad en pesos al momento de la compra
+    simbolo           text,                    -- 'AAPL', 'KO', 'BTC'... solo CEDEAR y Crypto (NULL si no aplica o no se sabe)
+    cantidad          numeric(24, 8),          -- unidades del activo (8 decimales para cripto); negativa = venta
+    cotizacion        numeric(16, 4),          -- precio por unidad en pesos al momento de la operación
     texto_original    text,                    -- lo que escribió el usuario ("súper 15 lucas")
     origen            text not null
                       check (origen in ('migracion', 'bot', 'app', 'api')),
     creado_en         timestamptz not null default now(),  -- cuándo se guardó la fila
 
-    check (cantidad is null or tipo_activo is not null)
+    check (cantidad is null or tipo_activo is not null),
+    check (simbolo is null or tipo_activo is not null)
 );
 create index movimientos_usuario_fecha on movimientos (usuario_id, fecha_movimiento desc);
 

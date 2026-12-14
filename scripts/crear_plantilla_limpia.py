@@ -38,7 +38,7 @@ TITULO = "EconoTotal - PLANTILLA MAESTRA (no cargar datos)"
 HEADER_BORRADOR = [["Pegar aquí datos (ej: 'META: Disney, 5000' o gastos normales)"]]
 HEADER_HISTORICO = [[
     "Fecha_Registro", "Fecha_Movimiento", "Descripción", "Categoría", "Monto",
-    "Mes_Año", "Tipo_Activo", "Cantidad_Activo", "Cotizacion_Compra",
+    "Mes_Año", "Tipo_Activo", "Cantidad_Activo", "Cotizacion_Compra", "Simbolo",
 ]]
 TABS_CONOCIDAS = ("Borrador_Finanzas", "Base_Datos_Historica", "App_Config")
 

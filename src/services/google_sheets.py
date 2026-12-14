@@ -3,6 +3,8 @@ from gspread.exceptions import APIError, SpreadsheetNotFound
 from datetime import datetime
 from typing import List, Any, Optional
 
+from src.data.base import COLUMNAS_MOVIMIENTO
+
 class GoogleSheetClient:
     def __init__(self, config):
         self.config = config
@@ -25,22 +27,40 @@ class GoogleSheetClient:
             ws = self.sh.worksheet(name)
             # Check schema compliance for V3.7
             if name == "Base_Datos_Historica":
-                headers = ws.row_values(1)
-                expected_headers = ['Fecha_Registro', 'Fecha_Movimiento', 'Descripción', 'Categoría', 'Monto', 'Mes_Año', 'Tipo_Activo', 'Cantidad_Activo', 'Cotizacion_Compra']
-                
-                # If 'Tipo_Activo' is missing, it's an old schema. Update headers.
-                # Use strict check or just check length/existence
-                if "Tipo_Activo" not in headers:
-                    ws.update(values=[expected_headers], range_name='A1')
+                self._asegurar_columnas_historico(ws)
             return ws
         except gspread.exceptions.WorksheetNotFound:
             ws = self.sh.add_worksheet(name, rows, cols)
             if name == "Borrador_Finanzas":
                 ws.update(values=[["Pegar aquí datos (ej: 'META: Disney, 5000' o gastos normales)"]], range_name='A1')
             elif name == "Base_Datos_Historica":
-                # v3.7 Schema Update: Added Asset Tracking Columns
-                ws.update(values=[['Fecha_Registro', 'Fecha_Movimiento', 'Descripción', 'Categoría', 'Monto', 'Mes_Año', 'Tipo_Activo', 'Cantidad_Activo', 'Cotizacion_Compra']], range_name='A1')
+                self._asegurar_columnas_historico(ws)
             return ws
+
+    @staticmethod
+    def _asegurar_columnas_historico(ws: gspread.Worksheet) -> None:
+        """
+        Encabezados de Base_Datos_Historica al día con COLUMNAS_MOVIMIENTO.
+        Solo se escribe la fila 1: los datos no se tocan.
+          - Hoja nueva o anterior a v3.7 (sin Tipo_Activo): se escriben todos, como siempre.
+          - Hoja anterior al Paso 2c: se agrega "Simbolo" en la columna J, sin tocar el resto.
+        """
+        headers = ws.row_values(1)
+        if "Simbolo" in headers:
+            return
+        n = len(COLUMNAS_MOVIMIENTO)
+        if ws.col_count < n:
+            ws.add_cols(n - ws.col_count)
+        if "Tipo_Activo" not in headers:
+            ws.update(values=[COLUMNAS_MOVIMIENTO], range_name='A1')
+            return
+        ocupada = headers[n - 1].strip() if len(headers) >= n else ""
+        if ocupada:
+            # La columna J ya tiene otro encabezado: no se pisa. El símbolo se sigue
+            # guardando en J, pero no se va a leer hasta que se arregle a mano.
+            print(f"[WARN] Base_Datos_Historica: la columna J dice '{ocupada}', no 'Simbolo'.")
+            return
+        ws.update(values=[["Simbolo"]], range_name='J1')
 
     def read_borrador(self) -> tuple[gspread.Worksheet, List[List[Any]]]:
         ws = self.get_worksheet("Borrador_Finanzas")

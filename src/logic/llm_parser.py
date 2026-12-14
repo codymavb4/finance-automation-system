@@ -63,12 +63,19 @@ class LLMTransactionParser:
            - "descripcion": Texto limpio, breve, Title Case. Elimina montos y palabras funcionales.
            - "categoria": Exactamente una de la lista provista.
            - "tipo": "Ingreso" o "Gasto".
-           - "is_investment": Boolean (true si es compra de Activos: Dolar, Cedears, Crypto).
+           - "is_investment": Boolean (true si es compra o venta de Activos: Dolar, Cedears, Crypto).
+           - "operacion": "compra" o "venta" (solo si is_investment; si no, null). "Vendí 50 dólares" es venta.
            - "tipo_activo": String o null. Valores: "Dolar Blue", "Dolar MEP", "Dolar Oficial", "CEDEAR", "Crypto".
+           - "simbolo": Solo para CEDEAR y Crypto: el símbolo en mayúsculas ("AAPL", "KO", "MELI", "BTC", "ETH", "USDT").
+             Si el texto no dice cuál es con seguridad, null. NUNCA adivines un símbolo.
+           - "cantidad": Solo para CEDEAR y Crypto: cuántas unidades (10 cedears, 0.01 BTC), siempre positiva.
+             Si el texto no lo dice, null. NUNCA la calcules ni la inventes.
+           - "precio_unitario": Solo para CEDEAR y Crypto: precio de UNA unidad en input_currency, si el texto lo dice; si no, null.
            - "input_currency": "USD" o "ARS".
-           - "amount": Número flotante (el valor numérico que dijo el usuario).
-           - "rate_type": "blue", "mep", "oficial" (o null).
-           - "explicit_rate": Número flotante (si especificó cotización, sino null).
+           - "amount": Número flotante (el valor numérico que dijo el usuario). Para CEDEAR y Crypto, el TOTAL
+             de la operación (no la cantidad de unidades); si el texto solo dice unidades y precio unitario, 0.
+           - "rate_type": "blue", "mep", "oficial", "cripto" (o null).
+           - "explicit_rate": Número flotante: cotización del DÓLAR si el usuario la dijo (sino null). No es el precio de un CEDEAR.
 
         ### INPUT (Raw Data): array de objetos con "id" y "texto".
         {json.dumps(items, indent=2, ensure_ascii=False)}
@@ -76,8 +83,10 @@ class LLMTransactionParser:
         ### OUTPUT (JSON ONLY):
         Devuelve puramente un Array de Objetos JSON. Ejemplo:
         [
-            {{ "id": 0, "descripcion": "Compra Usd Ahorro", "amount": 100, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "tipo_activo": "Dolar Blue", "input_currency": "USD", "rate_type": "blue", "explicit_rate": null }},
-            {{ "id": 1, "descripcion": "Compra Oficial", "amount": 20000, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "tipo_activo": "Dolar Oficial", "input_currency": "ARS", "rate_type": "oficial", "explicit_rate": 1470 }}
+            {{ "id": 0, "descripcion": "Compra Usd Ahorro", "amount": 100, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "operacion": "compra", "tipo_activo": "Dolar Blue", "simbolo": null, "cantidad": null, "precio_unitario": null, "input_currency": "USD", "rate_type": "blue", "explicit_rate": null }},
+            {{ "id": 1, "descripcion": "Compra Oficial", "amount": 20000, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "operacion": "compra", "tipo_activo": "Dolar Oficial", "simbolo": null, "cantidad": null, "precio_unitario": null, "input_currency": "ARS", "rate_type": "oficial", "explicit_rate": 1470 }},
+            {{ "id": 2, "descripcion": "Compra Cedears Apple", "amount": 150000, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "operacion": "compra", "tipo_activo": "CEDEAR", "simbolo": "AAPL", "cantidad": 10, "precio_unitario": null, "input_currency": "ARS", "rate_type": null, "explicit_rate": null }},
+            {{ "id": 3, "descripcion": "Venta Usd", "amount": 50, "categoria": "Ahorro e Inversion", "tipo": "Ingreso", "is_investment": true, "operacion": "venta", "tipo_activo": "Dolar Blue", "simbolo": null, "cantidad": null, "precio_unitario": null, "input_currency": "USD", "rate_type": "blue", "explicit_rate": null }}
         ]
         """
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased] - Phase 3, Step 2c
+### Added
+- **Asset symbol:** CEDEARs and crypto are stored with their symbol (`AAPL`, `BTC`) in a new `Simbolo` column (column J of `Base_Datos_Historica`, `simbolo` in the database). Old sheets get the J1 header automatically; an existing header in J is never overwritten.
+- **Sales:** "vendí 50 dólares" is stored with a negative quantity and a positive amount, using the dealer's buy price. Holdings subtract sales at average cost.
+- `src/logic/patrimonio.py`: holdings and valuation as plain logic (reused by the Step 5 API). Each dollar valuation shows its source and update time.
+- `db/migraciones/2c_simbolo.sql` for the existing Supabase project.
+
+### Fixed
+- CEDEAR and crypto quantities were computed as `amount / dollar rate` (dollars, not units). They now hold the real number of units, or stay empty if the user did not say it.
+- CEDEARs and crypto were valued at the blue dollar. Until per-symbol prices arrive (Step 5) they are shown at cost with a note; old rows without a symbol appear as "(sin especificar)".
+- Investment movements always use the "Ahorro e Inversion" category.
+- Dashboard: selling assets no longer counts as income; savings are net (purchases − sales).
+
 ## [3.9.1] - Unreleased (rama `privado-prompt`)
 ### Changed
 - The parser's Argentine-specific rules and the keyword list moved out of the public code. They load from `PARSER_RULES` / `KEYWORDS_JSON` (env) or `private/` (gitignored), falling back to generic examples in `prompts/`. The JSON output contract stays in the public code.

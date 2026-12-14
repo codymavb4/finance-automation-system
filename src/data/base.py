@@ -15,16 +15,20 @@ exista la carga en el momento (Paso 5).
 """
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 # Columnas de un movimiento, en el orden en que las arma processor._build_row
 # y en el que están en la pestaña Base_Datos_Historica.
+#   - Cantidad_Activo: unidades del activo; negativa = venta (Paso 2c)
+#   - Cotizacion_Compra: precio por unidad en pesos de esa operación (compra o venta)
+#   - Simbolo: AAPL, KO, BTC... solo para CEDEAR y Crypto (Paso 2c, columna J de la hoja)
 COLUMNAS_MOVIMIENTO = [
     "Fecha_Registro", "Fecha_Movimiento", "Descripción", "Categoría", "Monto",
-    "Mes_Año", "Tipo_Activo", "Cantidad_Activo", "Cotizacion_Compra",
+    "Mes_Año", "Tipo_Activo", "Cantidad_Activo", "Cotizacion_Compra", "Simbolo",
 ]
 # Columnas que el processor agrega al final y que solo guarda la base de datos
-# (la hoja se queda con las 9 de arriba).
+# (la hoja se queda con las 10 de arriba).
 COLUMNAS_EXTRA = ["Cargado_En", "Texto_Original"]
 COLUMNAS_FILA = COLUMNAS_MOVIMIENTO + COLUMNAS_EXTRA
 
@@ -54,6 +58,20 @@ class Meta:
     nombre: str
     monto: float
     fecha: str = ""  # "AAAA-MM-DD" o vacío
+
+
+def numero_de_celda(valor: Any) -> Optional[float]:
+    """Número de una celda ("-15000", "1.234,5", 1500.0). None si está vacía."""
+    if valor is None or str(valor).strip() == "":
+        return None
+    if isinstance(valor, (int, float, Decimal)):
+        return float(valor)
+    texto = str(valor).strip().replace("$", "").replace(" ", "")
+    if "," in texto and "." in texto:      # 1.234,56 (formato argentino)
+        texto = texto.replace(".", "").replace(",", ".")
+    elif "," in texto:                     # 1234,56
+        texto = texto.replace(",", ".")
+    return float(texto)
 
 
 def parsear_monto(texto: Any) -> float:

@@ -26,9 +26,9 @@ TZ = pytz.timezone("America/Argentina/Buenos_Aires")
 
 # Fila tal como la arma processor._build_row
 FILA_GASTO = ["2026-12-05 14:30:00", "2026-12-05", "Supermercado Coto", "Supermercado", -15000.0,
-              "2026-12", "", "", ""]
+              "2026-12", "", "", "", ""]
 FILA_DOLARES = ["2026-12-06 10:00:00", "2026-12-06", "Compra Usd", "Ahorro e Inversion", -150000.0,
-                "2026-12", "Dolar Blue", 100.0, 1500.0]
+                "2026-12", "Dolar Blue", 100.0, 1500.0, ""]
 
 
 # ---------- Conversión (offline) ----------
@@ -67,7 +67,7 @@ def test_registro_vuelve_con_el_formato_de_la_hoja():
     assert registro_a_movimiento(r) == {
         "Fecha_Registro": "2026-12-06 10:00:00", "Fecha_Movimiento": "2026-12-06",
         "Descripción": "Compra Usd", "Categoría": "Ahorro", "Monto": "-150000", "Mes_Año": "2026-12",
-        "Tipo_Activo": "Dolar Blue", "Cantidad_Activo": "100", "Cotizacion_Compra": "1500.5",
+        "Tipo_Activo": "Dolar Blue", "Cantidad_Activo": "100", "Cotizacion_Compra": "1500.5", "Simbolo": "",
     }
 
 
@@ -158,3 +158,30 @@ def test_meta_nueva_reemplaza_y_deja_historial(repo):
     with repo._tx() as cur:
         cur.execute("select count(*) as n from metas where usuario_id = %s", (a.id,))
         assert cur.fetchone()["n"] == 2
+
+
+@db
+def test_cedear_con_simbolo_y_venta_en_la_base(repo):
+    """Paso 2c: la base guarda el símbolo y la cantidad negativa de una venta, y los devuelve."""
+    repo.agregar_cliente("prueba-a@test.com", "A")
+    a = repo.buscar_cliente_activo("prueba-a@test.com")
+    compra = ["2026-12-10 10:00:00", "2026-12-10", "Cedears Apple", "Ahorro e Inversion", -150000.0,
+              "2026-12", "CEDEAR", 10.0, 15000.0, "AAPL"]
+    venta = ["2026-12-11 10:00:00", "2026-12-11", "Venta Cedears", "Ahorro e Inversion", 90000.0,
+             "2026-12", "CEDEAR", -5.0, 18000.0, "AAPL"]
+    repo.guardar_movimientos(a, [compra, venta])
+    movs = repo.leer_movimientos(a)
+    assert [(m["Simbolo"], m["Cantidad_Activo"], m["Monto"]) for m in movs] == \
+        [("AAPL", "10", "-150000"), ("AAPL", "-5", "90000")]
+
+
+@db
+def test_la_base_rechaza_simbolo_sin_activo(repo):
+    import psycopg
+    repo.agregar_cliente("prueba-a@test.com", "A")
+    a = repo.buscar_cliente_activo("prueba-a@test.com")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        with repo._tx() as cur:
+            cur.execute("insert into movimientos (usuario_id, cargado_en, fecha_movimiento, descripcion, "
+                        "categoria, monto, simbolo, origen) values (%s, now(), current_date, 'x', 'Varios', "
+                        "-1, 'AAPL', 'bot')", (a.id,))

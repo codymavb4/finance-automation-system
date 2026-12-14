@@ -73,6 +73,22 @@ class DolarMarketService:
             return float(self._cache[casa].get(mode, 0) or 0)
         return 0.0
 
+    def get_update_time(self, asset_type: str) -> Optional[str]:
+        """Hora (Argentina, "DD/MM HH:MM") en que DolarApi actualizó esa cotización, o None."""
+        self._refresh_cache_if_needed()
+        valor = (self._cache.get(self.normalize(asset_type)) or {}).get("fechaActualizacion")
+        if not valor:
+            return None
+        try:
+            from datetime import datetime
+            import pytz
+            momento = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+            if momento.tzinfo is None:
+                momento = pytz.utc.localize(momento)
+            return momento.astimezone(pytz.timezone("America/Argentina/Buenos_Aires")).strftime("%d/%m %H:%M")
+        except ValueError:
+            return None
+
     def get_blue_sell(self) -> float:
         return self.get_rate("blue", "venta")
 

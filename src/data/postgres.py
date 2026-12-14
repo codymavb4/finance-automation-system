@@ -16,7 +16,7 @@ from typing import Any, Dict, Iterator, List, Optional
 
 import pytz
 
-from src.data.base import COLUMNAS_FILA, Cliente, Meta, RepositorioDatos
+from src.data.base import COLUMNAS_FILA, Cliente, Meta, RepositorioDatos, numero_de_celda
 
 TZ = pytz.timezone("America/Argentina/Buenos_Aires")
 ORIGENES = ("migracion", "bot", "app", "api")
@@ -27,18 +27,7 @@ def _vacio(valor: Any) -> bool:
     return valor is None or str(valor).strip() == ""
 
 
-def _numero(valor: Any) -> Optional[float]:
-    """Número de una celda ("-15000", "1.234,5", 1500.0). None si está vacía."""
-    if _vacio(valor):
-        return None
-    if isinstance(valor, (int, float, Decimal)):
-        return float(valor)
-    texto = str(valor).strip().replace("$", "").replace(" ", "")
-    if "," in texto and "." in texto:      # 1.234,56 (formato argentino)
-        texto = texto.replace(".", "").replace(",", ".")
-    elif "," in texto:                     # 1234,56
-        texto = texto.replace(",", ".")
-    return float(texto)
+_numero = numero_de_celda  # nombre de siempre (lo usan los tests)
 
 
 def _fecha_hora(valor: Any) -> datetime:
@@ -75,7 +64,9 @@ def fila_a_parametros(fila: List[Any]) -> Dict[str, Any]:
     # Hora real de carga (Apps Script); si no está, la de procesamiento (filas viejas / sin marca)
     cargado = valores["Cargado_En"] if not _vacio(valores["Cargado_En"]) else valores["Fecha_Registro"]
     texto = None if _vacio(valores["Texto_Original"]) else str(valores["Texto_Original"]).strip()
+    simbolo = None if (tipo_activo is None or _vacio(valores["Simbolo"])) else str(valores["Simbolo"]).strip().upper()
     return {
+        "simbolo": simbolo,
         "texto_original": texto,
         "cargado_en": _fecha_hora(cargado),
         "fecha_movimiento": _fecha(valores["Fecha_Movimiento"]),
@@ -108,6 +99,7 @@ def registro_a_movimiento(r: Dict[str, Any]) -> Dict[str, Any]:
         "Tipo_Activo": r["tipo_activo"] or "",
         "Cantidad_Activo": _texto_numero(r["cantidad"]),
         "Cotizacion_Compra": _texto_numero(r["cotizacion"]),
+        "Simbolo": r.get("simbolo") or "",
     }
 
 
@@ -184,7 +176,7 @@ class RepositorioPostgres(RepositorioDatos):
         usuario_id = self._id(cliente)
         with self._tx() as cur:
             cur.execute("select cargado_en, fecha_movimiento, descripcion, categoria, monto, "
-                        "tipo_activo, cantidad, cotizacion from movimientos "
+                        "tipo_activo, cantidad, cotizacion, simbolo from movimientos "
                         "where usuario_id = %s order by fecha_movimiento, id", (usuario_id,))
             return [registro_a_movimiento(r) for r in cur.fetchall()]
 
@@ -198,9 +190,9 @@ class RepositorioPostgres(RepositorioDatos):
         with self._tx() as cur:
             cur.executemany(
                 "insert into movimientos (usuario_id, cargado_en, fecha_movimiento, descripcion, categoria, "
-                "monto, tipo_activo, cantidad, cotizacion, texto_original, origen) values (%(usuario_id)s, "
+                "monto, tipo_activo, simbolo, cantidad, cotizacion, texto_original, origen) values (%(usuario_id)s, "
                 "%(cargado_en)s, %(fecha_movimiento)s, %(descripcion)s, %(categoria)s, %(monto)s, "
-                "%(tipo_activo)s, %(cantidad)s, %(cotizacion)s, %(texto_original)s, %(origen)s)",
+                "%(tipo_activo)s, %(simbolo)s, %(cantidad)s, %(cotizacion)s, %(texto_original)s, %(origen)s)",
                 parametros,
             )
 

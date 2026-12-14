@@ -167,7 +167,8 @@ def test_sin_marca_de_hora_no_inventa_hora_de_carga():
 def test_texto_correcto_con_ids_desordenados():
     p = make_processor([gasto(1, "Nafta"), gasto(0, "Super")], NOW)
     rows, _ = p.process_batch([["super 10k", "2026-12-03 10:00:00"], ["nafta 20k", "2026-12-05 21:00:00"]])
-    textos = {r[2]: (r[9], r[10]) for r in rows}
+    filas = [dict(zip(COLUMNAS_FILA, r)) for r in rows]
+    textos = {f["Descripción"]: (f["Cargado_En"], f["Texto_Original"]) for f in filas}
     assert textos == {"Nafta": ("2026-12-05 21:00:00", "nafta 20k"),
                       "Super": ("2026-12-03 10:00:00", "super 10k")}
 
@@ -187,9 +188,9 @@ def test_fila_vieja_sin_hora_real_usa_la_de_proceso():
     assert params["texto_original"] is None
 
 
-def test_la_hoja_guarda_solo_sus_9_columnas():
+def test_la_hoja_guarda_solo_sus_10_columnas():
     hoja = FakeHoja()
     repo = RepositorioSheets(gspread_client=object(), hoja_factory=lambda _: hoja)
     rows, _ = make_processor([gasto(0)], NOW).process_batch([["súper 15 lucas", "2026-12-05 18:30:00"]])
     repo.guardar_movimientos(Cliente(email="", sheet_id="H1"), rows)
-    assert len(hoja.escritos[0]) == 9
+    assert len(hoja.escritos[0]) == 10  # hasta Simbolo; sin hora de carga ni texto original

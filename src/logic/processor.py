@@ -21,6 +21,39 @@ NIGHTLY_CUTOFF_HOURS = 6
 
 _META_RE = re.compile(r"^\s*META\b", re.IGNORECASE)
 
+CATEGORIA_INVERSION = "Ahorro e Inversion"
+
+# Activos que se cuentan en unidades propias (10 CEDEARs, 0.01 BTC) y se identifican
+# por símbolo. Los dólares se cuentan en USD y se identifican por el tipo de cambio.
+ACTIVOS_POR_SIMBOLO = {"cedear": "CEDEAR", "cedears": "CEDEAR",
+                       "crypto": "Crypto", "cripto": "Crypto"}
+# Dólar con el que se pasan a pesos las compras en USD de cada activo, si el usuario no dijo otro
+TIPO_CAMBIO_POR_DEFECTO = {"CEDEAR": "mep", "Crypto": "cripto"}
+
+_SIMBOLO_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,11}$")
+
+
+def activo_por_simbolo(tipo_activo: Any) -> Optional[str]:
+    """'CEDEAR' o 'Crypto' si el activo se identifica por símbolo; None si no (dólares)."""
+    return ACTIVOS_POR_SIMBOLO.get(str(tipo_activo or "").strip().lower())
+
+
+def normalizar_simbolo(valor: Any) -> str:
+    """'aapl ' -> 'AAPL'. Si no parece un símbolo, vacío: nunca se guarda uno dudoso."""
+    texto = str(valor or "").strip().upper().replace(" ", "")
+    if texto in ("", "NULL", "NONE", "N/A"):
+        return ""
+    return texto if _SIMBOLO_RE.match(texto) else ""
+
+
+def _numero_positivo(valor: Any) -> Optional[float]:
+    """Número > 0 que devolvió la IA, o None (null, 0, texto, negativo)."""
+    try:
+        n = float(valor)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
 
 class ErrorProcesamiento(Exception):
     """La IA no pudo procesar el borrador completo: no se guarda nada y el borrador queda intacto."""
@@ -201,57 +234,91 @@ class TransactionProcessor:
 
     def _build_row(self, res: Dict[str, Any], mov_dt: datetime, now: datetime,
                    hora_carga: Optional[datetime] = None, texto: str = "") -> List[Any]:
-        raw_amount = float(res.get("amount", res.get("monto", 0.0)))
+        raw_amount = float(res.get("amount", res.get("monto", 0.0)) or 0.0)
         tipo = res.get("tipo", "Gasto")
-        signo = 1 if tipo == "Ingreso" else -1
+        categoria = res.get("categoria", "Varios")
 
-        # --- Lógica Flex "Dólar es Dólar" ---
-        is_invest = res.get("is_investment", False)
-        tipo_activo = res.get("tipo_activo")  # "Dolar Blue", etc.
-        input_currency = res.get("input_currency", "ARS")
-        # Tipo de cambio: el que indicó la IA; si no, el del activo ("Dolar Blue"); si no, oficial
-        rate_type = res.get("rate_type")
-        if not rate_type and str(tipo_activo or "").strip().lower() in DolarMarketService.KEY_MAP:
-            rate_type = tipo_activo
-        rate_type = rate_type or "oficial"
-        explicit_rate = res.get("explicit_rate")
+        is_invest = bool(res.get("is_investment", False))
+        tipo_activo = str(res.get("tipo_activo") or "").strip()
+        es_activo = is_invest and bool(tipo_activo)
 
-        cantidad = 0.0
-        cotizacion_compra = 0.0
-        monto_final_ars = raw_amount
+        # Movimiento común (o inversión sin activo): se guarda tal cual, sin datos de activo
+        if not es_activo:
+            signo = 1 if tipo == "Ingreso" else -1
+            return self._fila(now, mov_dt, res, categoria, raw_amount * signo,
+                              "", "", "", "", hora_carga, texto)
 
-        if is_invest and tipo_activo:
-            # 1. Precio de compra: el que dijo el usuario, o el del DÍA DEL MOVIMIENTO
-            if explicit_rate and float(explicit_rate) > 0:
-                cotizacion_compra = float(explicit_rate)
-            else:
-                cotizacion_compra = self.dolar_service.get_rate_on(
-                    mov_dt.date(), rate_type, "venta", today=now.date()
-                )
-                if cotizacion_compra <= 0:
-                    # Antes se usaba 1.0 y "100 dólares" quedaban como $100: mejor reintentar
-                    raise ValueError(f"no hay cotización '{rate_type}' para el {mov_dt:%Y-%m-%d}")
+        # --- Compra o venta de un activo ---
+        es_venta = str(res.get("operacion") or "").strip().lower() == "venta"
+        signo = 1 if es_venta else -1          # vender trae pesos; comprar se lleva pesos
+        categoria = CATEGORIA_INVERSION        # el dashboard la usa para separar ahorro de gastos
+        input_currency = str(res.get("input_currency") or "ARS").strip().upper()
+        explicit_rate = _numero_positivo(res.get("explicit_rate"))
+        # Al comprar dólares pagás el precio de "venta" de la casa; al vender, cobrás el de "compra"
+        punta = "compra" if es_venta else "venta"
 
-            # 2. Cantidad y costo en pesos
+        def tipo_de_cambio(rate_type: str) -> float:
+            """Dólar del día del movimiento (o el que dijo el usuario). Nunca 1.0 por defecto."""
+            if explicit_rate:
+                return explicit_rate
+            valor = self.dolar_service.get_rate_on(mov_dt.date(), rate_type, punta, today=now.date())
+            if valor <= 0:
+                # Antes se usaba 1.0 y "100 dólares" quedaban como $100: mejor reintentar
+                raise ValueError(f"no hay cotización '{rate_type}' para el {mov_dt:%Y-%m-%d}")
+            return valor
+
+        clase = activo_por_simbolo(tipo_activo)
+        if clase is None:
+            # Dólares: la cantidad son USD y la cotización es el tipo de cambio
+            rate_type = res.get("rate_type")
+            if not rate_type and tipo_activo.lower() in DolarMarketService.KEY_MAP:
+                rate_type = tipo_activo
+            cotizacion = tipo_de_cambio(rate_type or "oficial")
             if input_currency == "USD":
                 cantidad = raw_amount
-                monto_final_ars = cantidad * cotizacion_compra
+                monto_ars = cantidad * cotizacion
             else:
-                monto_final_ars = raw_amount
-                cantidad = monto_final_ars / cotizacion_compra if cotizacion_compra > 0 else 0
+                monto_ars = raw_amount
+                cantidad = monto_ars / cotizacion
+            simbolo = ""
+        else:
+            # CEDEAR o Crypto: la cantidad son UNIDADES del activo (10 CEDEARs, 0.01 BTC).
+            # Si el usuario no dijo cuántas, queda vacía: nunca se calcula con el dólar.
+            tipo_activo = clase
+            simbolo = normalizar_simbolo(res.get("simbolo"))
+            unidades = _numero_positivo(res.get("cantidad"))
+            precio_unitario = _numero_positivo(res.get("precio_unitario"))
+            total = raw_amount if raw_amount > 0 else (
+                unidades * precio_unitario if unidades and precio_unitario else 0.0)
+            if input_currency == "USD" and total:
+                total *= tipo_de_cambio(res.get("rate_type") or TIPO_CAMBIO_POR_DEFECTO[clase])
+            monto_ars = total
+            cantidad = unidades
+            cotizacion = monto_ars / unidades if unidades and monto_ars else None
 
+        if cantidad is not None:
+            cantidad = -abs(cantidad) if es_venta else abs(cantidad)
+        return self._fila(now, mov_dt, res, categoria, monto_ars * signo,
+                          tipo_activo, "" if cantidad is None else cantidad,
+                          "" if cotizacion is None else cotizacion, simbolo, hora_carga, texto)
+
+    @staticmethod
+    def _fila(now: datetime, mov_dt: datetime, res: Dict[str, Any], categoria: str, monto: float,
+              tipo_activo: Any, cantidad: Any, cotizacion: Any, simbolo: str,
+              hora_carga: Optional[datetime], texto: str) -> List[Any]:
+        """Fila en el orden de COLUMNAS_FILA (src/data/base.py)."""
         return [
             now.strftime("%Y-%m-%d %H:%M:%S"),    # Fecha_Registro: cuándo lo procesó el bot
             mov_dt.strftime("%Y-%m-%d"),          # Fecha_Movimiento: cuándo lo cargó el usuario
-            res.get("descripcion", "Sin Descripción").title(),
-            res.get("categoria", "Varios"),
-            monto_final_ars * signo,              # Siempre en pesos para el flujo de caja
+            str(res.get("descripcion") or "Sin Descripción").title(),
+            categoria,
+            monto,                                # Siempre en pesos para el flujo de caja
             mov_dt.strftime("%Y-%m"),             # Mes_Año del movimiento
-            # Activo real ("Dolar Blue", "Dolar MEP", "CEDEAR"...): el dashboard valúa cada uno con su cotización
-            (str(tipo_activo).strip() or "USD") if is_invest and tipo_activo else "",
-            cantidad if is_invest and tipo_activo else "",
-            cotizacion_compra if is_invest and tipo_activo else "",
-            # Solo para la base de datos (la hoja guarda las 9 primeras):
+            tipo_activo,                          # Activo real: "Dolar Blue", "CEDEAR", "Crypto"...
+            cantidad,                             # Unidades; negativa = venta; vacía si no se sabe
+            cotizacion,                           # Precio por unidad en pesos de esta operación
+            simbolo,                              # AAPL, BTC... (solo CEDEAR y Crypto)
+            # Solo para la base de datos (la hoja guarda las 10 primeras):
             hora_carga.strftime("%Y-%m-%d %H:%M:%S") if hora_carga else "",  # Cargado_En: hora real de carga
             texto,                                                             # Texto_Original
         ]

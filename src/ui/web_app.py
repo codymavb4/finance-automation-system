@@ -12,6 +12,7 @@ root_path = os.path.abspath(os.path.join(current_dir, "../../"))
 sys.path.insert(0, root_path)
 
 from src.logic.analytics import FinancialAnalytics
+from src.logic import patrimonio
 from src.services.authentication import FirebaseAuth
 from src.services.secrets_helper import is_admin, get_setting
 from src.data import obtener_repositorio
@@ -534,28 +535,10 @@ def main():
     with tab4:
         st.subheader("Gestión de Patrimonio e Inversiones")
         
-        # 1. Procesar datos de Inversiones desde raw_data
-        # raw_data es list[dict]. Filtramos donde Tipo_Activo no sea vacío
-        assets_agg = {} # { 'Dolar Blue': {'cantidad': 0, 'costo_ars': 0} }
-        
-        for row in raw_data:
-            t_activo = row.get("Tipo_Activo", "")
-            if t_activo:
-                try:
-                    cant = float(str(row.get("Cantidad_Activo", 0)).replace(',','.'))
-                    # Monto es negativo en gastos/inversiones en la DB usualmente, pero chequeamos signo
-                    # En procesador: monto_abs * signo. Si es inversion (gasto), el monto es negativo.
-                    costo = abs(float(str(row.get("Monto", 0)))) 
-                    
-                    if t_activo not in assets_agg:
-                        assets_agg[t_activo] = {'cantidad': 0.0, 'costo_ars': 0.0}
-                    
-                    assets_agg[t_activo]['cantidad'] += cant
-                    assets_agg[t_activo]['costo_ars'] += costo
-                except:
-                    continue
-        
-        if not assets_agg:
+        # 1. Tenencias por activo y símbolo, con ventas a costo promedio (src/logic/patrimonio.py)
+        tenencias = patrimonio.calcular_tenencias(raw_data)
+
+        if not tenencias:
             st.info("No se detectaron activos en tu portafolio aún.")
         else:
             # 2. Obtener cotizaciones en vivo
@@ -596,87 +579,73 @@ def main():
             
             st.divider()
 
-            portfolio_data = []
-            total_invested = 0
-            total_current_val = 0
-            
-            # Loading placeholder
             with st.spinner("Calculando valorizaciones..."):
-                for asset, data in assets_agg.items():
-                    qty = data['cantidad']
-                    cost_basis = data['costo_ars']
-                    
-                    # Intentar obtener cotización actual (Venta = Valor de mercado si liquido)
-                    # Mapeo simple: si es CEDEAR o Acciones, hoy usamos Dolar CCL como proxy dummy o Blue
-                    # Idealmente si es "Dolar Blue", usamos Blue Compra (puntas: Banco Compra = Lo que recibo)
-                    market_rate = dolar_srv.get_rate(asset, "compra") 
-                    
-                    # Si devuelve 0 (ej: activo desconocido o pesos), fallback a 1 o precio costo promedio
-                    if market_rate == 0:
-                         # Fallback inteligente: si no hay cotización, asumimos que vale lo mismo (mantenemos valor libros)
-                         # O si es Plazo Fijo, podríamos proyectar (pero v1 simple)
-                         current_val = cost_basis 
-                         market_rate = cost_basis / qty if qty else 0
-                    else:
-                        current_val = qty * market_rate
-                    
-                    diff = current_val - cost_basis
-                    perf_pct = (diff / cost_basis) * 100 if cost_basis > 0 else 0
-                    
-                    total_invested += cost_basis
-                    total_current_val += current_val
-                    
-                    portfolio_data.append({
-                        "Activo": asset,
-                        "Tenencia": qty,
-                        "Precio Mercado": market_rate,
-                        "Valor Actual": current_val,
-                        "Costo Orig.": cost_basis,
-                        "Rendimiento ($)": diff,
-                        "Rendimiento (%)": perf_pct / 100 # Para dar formato %
-                    })
-            
+                valuaciones = patrimonio.valuar(tenencias, dolar_srv)
+
+            total_invested = sum(v.tenencia.costo for v in valuaciones)
+            total_current_val = sum(v.valor for v in valuaciones)
+            al_costo = [v for v in valuaciones if v.al_costo]
+
             # 3. Mostrar Métricas Totales
             col_w1, col_w2, col_w3 = st.columns(3)
             col_w1.metric("Capital Invertido", f"${total_invested:,.0f}")
-            
-            start_delta = total_current_val - total_invested
-            # Hack simple para formato currency: Streamlit maneja floats en delta con flecha automatica
-            # y colores standard (Verde sube, Rojo baja).
-            # Para texto custom, usamos delta como string.
-            
-            col_w2.metric("Valor de Mercado (Real)", f"${total_current_val:,.0f}", delta=f"{start_delta:,.2f}", delta_color="normal")
 
-            # Calcular Valor Oficial (según pedido específico)
+            start_delta = total_current_val - total_invested
+            col_w2.metric(
+                "Valor de Mercado (Real)", f"${total_current_val:,.0f}",
+                delta=f"{start_delta:,.2f}", delta_color="normal",
+                help=(f"{len(al_costo)} activo(s) sin cotización suman a su costo." if al_costo else None),
+            )
+
+            # Valor de los dólares al tipo de cambio oficial
             rate_oficial = dolar_srv.get_official_sell()
-            total_usd_holding = sum(d['cantidad'] for a, d in assets_agg.items() if 'USD' in str(a).upper() or 'DOLAR' in str(a).upper())
-            val_oficial = total_usd_holding * rate_oficial
-            
+            val_oficial = patrimonio.dolares_en_mano(tenencias) * rate_oficial
             col_w3.metric("Valor Oficial (ARS)", f"${val_oficial:,.0f}", help=f"Cotización Oficial Venta: ${rate_oficial:,.2f}")
-            
+
+            if al_costo:
+                st.caption("ℹ️ Los activos sin cotización se muestran a lo que pagaste, sin ganancia ni pérdida: "
+                           "nunca se inventa un precio. La cotización de CEDEARs y cripto por símbolo llega en la próxima versión.")
+
             st.divider()
-            
+
             # 4. Tabla Detallada
-            df_portfolio = pd.DataFrame(portfolio_data)
-            
+            df_portfolio = pd.DataFrame([{
+                "Activo": v.tenencia.nombre,
+                "Tenencia": None if v.tenencia.incompleta else v.tenencia.cantidad,
+                "Precio Mercado": v.precio,
+                "Valor Actual": v.valor,
+                "Costo Orig.": v.tenencia.costo,
+                "Rendimiento ($)": v.rendimiento,
+                "Rendimiento (%)": v.rendimiento_pct,
+                "Fuente / Nota": v.fuente or v.nota,
+            } for v in valuaciones])
+
             # Helper for currency formatting with negative sign before symbol
             def fmt_currency(x):
+                if x is None or pd.isna(x):
+                    return "—"
                 s = f"${abs(x):,.0f}"
                 return f"-{s}" if x < 0 else s
-            
+
             # Helper for tenencia (no trailing zeros)
             def fmt_quantity(x):
-                return f"{x:g}"
+                return "—" if x is None or pd.isna(x) else f"{x:g}"
+
+            def fmt_precio(x):
+                return "sin cotización" if x is None or pd.isna(x) else f"${x:,.2f}"
+
+            def fmt_pct(x):
+                return "—" if x is None or pd.isna(x) else f"{x:.2%}"
 
             st.dataframe(
                 df_portfolio.style.format({
                     "Tenencia": fmt_quantity,
-                    "Precio Mercado": "${:,.2f}",
+                    "Precio Mercado": fmt_precio,
                     "Valor Actual": "${:,.0f}",
                     "Costo Orig.": "${:,.0f}",
                     "Rendimiento ($)": fmt_currency,
-                    "Rendimiento (%)": "{:.2%}"
-                }), 
+                    "Rendimiento (%)": fmt_pct,
+                }),
                 width="stretch",
                 hide_index=True
             )

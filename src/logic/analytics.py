@@ -27,6 +27,11 @@ class FinancialAnalytics:
         if 'Fecha_Movimiento' in df.columns:
             df['Fecha_Movimiento'] = pd.to_datetime(df['Fecha_Movimiento'], errors='coerce')
 
+        # Ventas de activos (Paso 2c): plata que vuelve del ahorro, no un ingreso
+        tipo_activo = df['Tipo_Activo'] if 'Tipo_Activo' in df.columns else pd.Series('', index=df.index)
+        df['Es_Venta_Activo'] = (df['Monto'] > 0) & (tipo_activo.fillna('').astype(str).str.strip() != '') \
+            if 'Monto' in df.columns else False
+
         if 'Mes_Año' in df.columns:
             df['Mes'] = df['Mes_Año']
         elif 'Fecha_Movimiento' in df.columns:
@@ -40,10 +45,12 @@ class FinancialAnalytics:
         if self.df.empty:
             return {'ingresos': 0.0, 'gastos': 0.0, 'ahorro': 0.0, 'balance': 0.0}
 
-        ingresos = self.df[self.df['Monto'] > 0]['Monto'].sum()
+        ingresos = self.df[self._ingresos_mask()]['Monto'].sum()
         df_neg = self.df[self.df['Monto'] < 0]
 
-        ahorro = df_neg[df_neg['Categoría'] == 'Ahorro e Inversion']['Monto'].abs().sum()
+        # Ahorro neto: lo que se compró menos lo que se vendió de activos
+        ahorro = df_neg[df_neg['Categoría'] == 'Ahorro e Inversion']['Monto'].abs().sum() \
+            - self.df[self.df['Es_Venta_Activo']]['Monto'].sum()
         gastos = df_neg[df_neg['Categoría'] != 'Ahorro e Inversion']['Monto'].abs().sum()
         balance = ingresos - gastos - ahorro
 
@@ -53,6 +60,10 @@ class FinancialAnalytics:
             'ahorro': float(ahorro),
             'balance': float(balance)
         }
+
+    def _ingresos_mask(self) -> pd.Series:
+        """Montos positivos que son ingresos de verdad (no ventas de dólares, CEDEARs o cripto)."""
+        return (self.df['Monto'] > 0) & ~self.df['Es_Venta_Activo']
 
     def calculate_health_kpi(self, ingresos: float, ahorro: float, balance: float) -> Tuple[float, str, str]:
         """
@@ -156,9 +167,12 @@ class FinancialAnalytics:
         if self.df.empty:
             return pd.DataFrame(columns=['Mes', 'Ingresos', 'Gastos', 'Ahorro', 'Balance'])
 
-        ingresos = self.df[self.df['Monto'] > 0].groupby('Mes')['Monto'].sum()
+        ingresos = self.df[self._ingresos_mask()].groupby('Mes')['Monto'].sum()
         gastos = self.df[(self.df['Monto'] < 0) & (self.df['Categoría'] != 'Ahorro e Inversion')].groupby('Mes')['Monto'].sum().abs()
-        ahorro = self.df[self.df['Categoría'] == 'Ahorro e Inversion'].groupby('Mes')['Monto'].sum().abs()
+        # Ahorro neto del mes: compras de activos menos ventas (puede ser negativo si vendiste más)
+        compras = self.df[(self.df['Monto'] < 0) & (self.df['Categoría'] == 'Ahorro e Inversion')].groupby('Mes')['Monto'].sum().abs()
+        ventas = self.df[self.df['Es_Venta_Activo']].groupby('Mes')['Monto'].sum()
+        ahorro = compras.sub(ventas, fill_value=0)
 
         evolution = pd.DataFrame({
             'Ingresos': ingresos,
@@ -184,7 +198,7 @@ class FinancialAnalytics:
         if self.df.empty:
             return {"total_facturado": 0.0, "impuestos_pagados": 0.0}
 
-        total_facturado = self.df[self.df['Monto'] > 0]['Monto'].sum()
+        total_facturado = self.df[self._ingresos_mask()]['Monto'].sum()
         
         df_neg = self.df[self.df['Monto'] < 0]
         mask_impuestos = df_neg['Categoría'].astype(str).str.contains('Impuesto|Monotributo|IIBB', case=False, regex=True)
