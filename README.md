@@ -14,7 +14,7 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 ## ✨ Qué hace
 
 * **💬 Carga en lenguaje natural:** entiende jerga argentina ("lucas", "palo", "gambas") y decide la categoría por contexto, no solo por palabras clave.
-* **💱 Dólar y activos:** detecta compras de dólar oficial, blue y MEP, CEDEARs y cripto, y las valúa con cotizaciones de [DolarApi](https://dolarapi.com).
+* **💱 Dólar y activos:** detecta compras de dólar oficial, blue y MEP, CEDEARs y cripto, y las valúa con cotizaciones de [DolarApi](https://dolarapi.com). *Por ahora los CEDEARs y la cripto se valúan al dólar blue; la valuación por símbolo (AAPL, BTC) llega con la Fase 3.*
 * **📈 Patrimonio en tiempo real:** compara lo que pagaste contra el valor de hoy y muestra la ganancia o pérdida.
 * **🎯 Metas:** "META: Auto nuevo, 8000000, diciembre" crea un objetivo con seguimiento de progreso.
 * **👥 Multi-usuario:** cada cliente tiene su propia hoja privada. El alta desde el panel de admin crea la hoja, la comparte y anota al cliente en el Registro de Clientes en un solo paso.
@@ -64,19 +64,34 @@ Hoy cada cliente es una hoja de Google Sheets y el bot procesa los movimientos u
 
 - [x] Proyecto en Supabase (PostgreSQL)
 - [x] Tablas con seguridad por fila: cada usuario solo puede leer y modificar sus propios datos ([`db/schema.sql`](db/schema.sql))
-- [ ] Capa de acceso a datos: la misma app funciona sobre Sheets o sobre Postgres según una variable, sin romper nada
+- [x] Capa de acceso a datos: la misma app funciona sobre Sheets o sobre Postgres según una variable, sin romper nada
 - [ ] Migración de las hojas actuales a la base, comparando cantidades y totales por cliente
 - [ ] Corte: la app y el bot pasan a usar la base (las hojas quedan unas semanas de respaldo)
+- [ ] Valuación real de CEDEARs y cripto: cada activo con su símbolo (AAPL, BTC), ventas que restan de la tenencia y precio con fuente y hora visibles
 - [ ] API con FastAPI: cada movimiento se procesa y se guarda al instante, con la cotización de ese momento
-- [ ] App web en React: carga tipo chat, dashboard, historial, patrimonio, metas y panel de admin
+- [ ] App web en React, pensada primero para el celular: carga tipo chat, dashboard con gráficos nuevos, historial con filtros y exportación a CSV o Excel, patrimonio, metas y panel de admin
+- [ ] Feedback de beta testers: "¿Te está gustando?", bandeja de sugerencias y errores, botón "No es lo que quise decir" en cada movimiento y aviso cuando se implementa una sugerencia
 - [ ] Publicación de la API y de la app nueva
 - [ ] Limpieza: sin Apps Script, plantillas ni Registro de Clientes en hojas
 
-**Fase 2 — Mostrarlo** *(después de la Fase 3, para mostrar la app nueva)*
+**Fase 2 — Mostrarlo y beta pública** *(después de la Fase 3)*
 - [ ] Cuenta demo con datos ficticios, capturas y GIF en este README
+- [ ] Campaña de lanzamiento de la beta: quien quiera usarla escribe por privado y se le da el alta (son los testers reales)
 
-**Fase 4 — Más formas de cargar movimientos**
-- [ ] Bot de Telegram con audios: dictás el gasto y queda registrado (usa la API de la Fase 3)
+**Fase 4 — Identidad bimonetaria**
+- [ ] Billeteras (efectivo, banco, Mercado Pago, dólares guardados, broker) deducidas del texto: "pagué con MP" va a Mercado Pago, "saqué del cajero" pasa del banco al efectivo. Cada billetera arranca con su saldo inicial.
+- [ ] Plata total disponible, sumando todas las billeteras
+- [ ] Ver el mes en pesos o en dólares con un toque
+- [ ] Comparar meses ajustando por inflación (fuente del IPC a confirmar)
+- [ ] Consejos descriptivos con su cálculo a la vista ("este mes gastaste 30 % más en delivery"). Nunca recomendaciones de inversión.
+
+**Fase 5 — Más formas de cargar movimientos**
+- [ ] WhatsApp: mandás un mensaje o un audio y queda registrado, en la billetera que corresponda (usa la API de la Fase 3)
+- [ ] Importar cualquier Excel, CSV o resumen del banco: la IA lo entiende y lo categoriza, y el usuario revisa una vista previa antes de guardar
+
+*Las Fases 4 y 5 pueden cambiar de orden según lo que pidan los testers. Las billeteras van antes de WhatsApp porque los mensajes ya traen el dato ("pagué con MP").*
+
+Cada función nueva tiene que sumar a alguno de los tres pilares de EconoTotal: **hablás, no llenás formularios** · **bimonetario de verdad** · **números en los que podés confiar**.
 
 ## 👥 Registro y alta de clientes
 
