@@ -45,3 +45,24 @@ def test_sin_api_key_no_llama_a_gemini():
         GOOGLE_API_KEY = None
     parser = llm_parser.LLMTransactionParser(SinKey())
     assert not parser.is_active() and parser.parse_batch(["algo"]) == []
+
+
+def test_modelo_por_defecto_si_la_variable_esta_vacia(monkeypatch):
+    # En GitHub, una variable sin definir llega como texto vacío
+    monkeypatch.setattr(llm_parser.genai, "Client", lambda api_key: None)
+    monkeypatch.setenv("GEMINI_MODEL", "")
+    assert llm_parser.LLMTransactionParser(Config()).model_name == llm_parser.MODELO_POR_DEFECTO
+    assert "latest" not in llm_parser.MODELO_POR_DEFECTO
+
+
+def test_error_de_gemini_sube_con_su_causa(monkeypatch):
+    import pytest
+
+    class ModeloInexistente:
+        def generate_content(self, **k):
+            raise Exception("404 NOT_FOUND models/x is not found")
+    monkeypatch.setattr(llm_parser.genai, "Client", lambda api_key: types.SimpleNamespace(models=ModeloInexistente()))
+    monkeypatch.setattr(llm_parser.types, "GenerateContentConfig", lambda **k: k)
+    parser = llm_parser.LLMTransactionParser(Config())
+    with pytest.raises(RuntimeError, match="404 NOT_FOUND"):
+        parser.parse_batch([{"id": 0, "texto": "super 15 lucas"}])

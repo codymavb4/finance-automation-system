@@ -9,14 +9,18 @@ from datetime import datetime
 
 from src.logic.private_content import parser_rules
 
+# Modelo fijo y con nombre: el alias "gemini-flash-latest" dejó de existir (14/12/2026)
+# y el bot falló sin que cambiara nada del código. Para cambiarlo sin tocar código:
+# variable GEMINI_MODEL (en GitHub: Settings → Secrets and variables → Actions → Variables).
+MODELO_POR_DEFECTO = "gemini-3.8-flash"
+
 class LLMTransactionParser:
     def __init__(self, config):
         self.config = config
         self.api_key = config.GOOGLE_API_KEY
         
         self.client = None
-        # Modelo configurable sin tocar código (GEMINI_MODEL); por defecto, el último Flash
-        self.model_name = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
+        self.model_name = (os.getenv("GEMINI_MODEL") or "").strip() or MODELO_POR_DEFECTO
 
         if not self.api_key:
             return
@@ -90,13 +94,13 @@ class LLMTransactionParser:
         ]
         """
 
+        # Si Gemini falla, el error sube con su causa real (modelo inexistente, límite de uso,
+        # JSON roto) y el processor no guarda nada. Antes se tragaba y decía "¿caída o límite?".
         try:
             parsed_data = json.loads(self._generate_json(prompt))
-            return parsed_data if isinstance(parsed_data, list) else []
-                
         except Exception as e:
-            print(f"(!) Error API Gemini: {e}")
-            return []
+            raise RuntimeError(f"Gemini ({self.model_name}): {e}") from e
+        return parsed_data if isinstance(parsed_data, list) else []
 
     def _get_categories_string(self) -> str:
         all_cats = set(self.config.PRIORITY_KEYWORDS.values())
