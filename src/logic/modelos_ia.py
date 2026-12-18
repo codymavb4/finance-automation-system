@@ -16,10 +16,19 @@ Por cada modelo: una llamada con tiempo máximo y, si el error es pasajero
 (caída, límite, tiempo agotado, JSON roto), un reintento. Si vuelve a fallar,
 pasa al siguiente. En la app (modo rápido) un tiempo agotado pasa directo al
 siguiente modelo, sin reintento, y hay además un plazo total.
-Cada intento se mide con `medidor` (tabla llamadas_ia), sin textos del usuario.
+
+Los tiempos son de punta a punta: cada intento corre en un hilo aparte y la
+cadena lo espera como máximo lo que queda (el tiempo por llamada o el plazo
+total, lo que venza antes). Si no terminó, sigue sin esperarlo; el hilo viejo
+termina solo y su respuesta se descarta. requests no puede cortar mientras se
+conecta (cada dirección tiene su propio límite), por eso el corte es desde afuera.
+
+Cada intento se mide con `medidor` (tabla llamadas_ia), sin textos del usuario,
+con la duración de la conexión (TCP + TLS) y la de la respuesta por separado.
 """
 import json
 import re
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
@@ -45,7 +54,8 @@ PROVEEDORES = tuple(CLAVES)
 # Segundos. Se pueden cambiar con IA_TIMEOUT_APP, IA_TIMEOUT_BOT e IA_PLAZO_APP.
 TIMEOUT_APP = 12.0   # por llamada, cuando el usuario espera en la app
 TIMEOUT_BOT = 300.0  # por llamada, en el bot nocturno (sin apuro: el 18/12 Gemini tardó hasta 3 min)
-PLAZO_APP = 40.0     # total de la cadena en la app: después de esto no se intenta otro modelo
+PLAZO_APP = 40.0     # total de la cadena en la app: corta también una llamada en curso
+CONEXION = 4.0       # para conectarse (por dirección; el total lo pone el hilo)
 
 
 @dataclass(frozen=True)
@@ -131,6 +141,38 @@ def _error_http(proveedor: str, codigo: int, detalle: str) -> ErrorModelo:
     return ErrorModelo(f"{proveedor} HTTP {codigo}: {detalle[:160]}", pasajero, por_tiempo=codigo in (408, 504))
 
 
+# ---------- Fases de cada llamada (conexión / respuesta) ----------
+_FASES = threading.local()  # cada intento corre en su hilo: las fases quedan en el dict de ese intento
+
+
+def _anotar(clave: str, segundos: float) -> None:
+    fases = getattr(_FASES, "d", None)
+    if fases is not None:
+        fases[clave] = int(segundos * 1000)
+
+
+def _medir_conexiones() -> None:
+    """Envuelve connect() de urllib3 (lo usa requests) para anotar cuánto tarda conectarse:
+    DNS + TCP + TLS. Solo anota en los hilos de la cadena; el resto del programa no cambia."""
+    from urllib3.connection import HTTPConnection, HTTPSConnection
+    for clase in (HTTPConnection, HTTPSConnection):
+        original = clase.__dict__.get("connect")
+        if original is None or getattr(original, "_mide_fases", False):
+            continue
+
+        def connect(self, *a, _original=original, **k):
+            t0 = time.monotonic()
+            try:
+                return _original(self, *a, **k)
+            finally:
+                _anotar("conexion_ms", time.monotonic() - t0)
+        connect._mide_fases = True
+        clase.connect = connect
+
+
+_medir_conexiones()
+
+
 # ---------- Llamadas por proveedor ----------
 def _llamar_gemini(modelo: Modelo, clave: str, prompt: str, timeout: float, rapido: bool) -> str:
     from google import genai
@@ -167,12 +209,17 @@ def _leer_con_plazo(r, plazo: float, proveedor: str, total: float) -> bytes:
     el modelo piensa: sin esto, una llamada con 60 s de límite tardó 278 s (18/12/2026).
     """
     limite = time.monotonic() + plazo
+    agotado = ErrorModelo(f"{proveedor}: tiempo agotado ({total:.0f} s)", pasajero=True, por_tiempo=True)
     partes = []
     try:
+        # >= y antes de leer: si el límite ya pasó (respuesta que llegó tarde), corta aunque el
+        # reloj no haya avanzado (en Windows avanza de a 15,6 ms y "ahora > límite" daba falso)
+        if time.monotonic() >= limite:
+            raise agotado
         for parte in r.iter_content(chunk_size=8192):
             partes.append(parte)
-            if time.monotonic() > limite:
-                raise ErrorModelo(f"{proveedor}: tiempo agotado ({total:.0f} s)", pasajero=True, por_tiempo=True)
+            if time.monotonic() >= limite:
+                raise agotado
     finally:
         r.close()
     return b"".join(partes)
@@ -187,10 +234,13 @@ def _llamar_openai(modelo: Modelo, clave: str, prompt: str, timeout: float, rapi
             headers={"Authorization": f"Bearer {clave}", "Content-Type": "application/json"},
             json={"model": modelo.nombre, "temperature": 0, "max_tokens": MAX_TOKENS_SALIDA,
                   "messages": [{"role": "user", "content": prompt + "\n\nRespondé SOLO con el JSON, sin texto alrededor."}]},
-            timeout=(10, timeout),
+            timeout=(min(CONEXION, timeout), timeout),
             stream=True,
         )
         cuerpo = _leer_con_plazo(r, max(0.0, timeout - (time.monotonic() - inicio)), proveedor, timeout)
+        fases = getattr(_FASES, "d", None)
+        if fases is not None:  # la respuesta: desde que terminó de conectarse hasta el último byte
+            fases["respuesta_ms"] = max(0, int((time.monotonic() - inicio) * 1000) - fases.get("conexion_ms", 0))
     except requests.RequestException as e:
         raise ErrorModelo(f"{proveedor}: {type(e).__name__}", pasajero=True,
                           por_tiempo=isinstance(e, requests.Timeout)) from e
@@ -212,6 +262,39 @@ LLAMADAS = {"gemini": _llamar_gemini, **{p: _llamar_openai for p in URLS_OPENAI}
 
 
 # ---------- Cadena ----------
+class _Vencido(Exception):
+    """El intento no terminó dentro de la espera."""
+
+
+def _con_espera(funcion: Callable[[], str], espera: float, fases: Dict[str, int]) -> str:
+    """Corre `funcion` en un hilo y la espera como máximo `espera` segundos.
+    Si no terminó, _Vencido: el hilo sigue solo (daemon) y su resultado se descarta."""
+    listo = threading.Event()
+    resultado: Dict[str, Any] = {}
+
+    def trabajo():
+        _FASES.d = fases
+        try:
+            resultado["texto"] = funcion()
+        except BaseException as e:  # noqa: BLE001 - se re-lanza en el hilo de la cadena
+            resultado["error"] = e
+        finally:
+            _FASES.d = None
+            listo.set()
+
+    threading.Thread(target=trabajo, daemon=True, name="llamada-ia").start()
+    if not listo.wait(max(0.0, espera)):
+        raise _Vencido()
+    if "error" in resultado:
+        raise resultado["error"]
+    return resultado["texto"]
+
+
+def _fases_de(fases: Dict[str, int]) -> Dict[str, Optional[int]]:
+    """Columnas conexion_ms / respuesta_ms (None si no se llegó a medir, o si el proveedor no las da)."""
+    return {"conexion_ms": fases.get("conexion_ms"), "respuesta_ms": fases.get("respuesta_ms")}
+
+
 class CadenaModelos:
     def __init__(self, modelos: Optional[List[Modelo]] = None, rapido: bool = False,
                  medidor: Optional[Callable[[Dict[str, Any]], None]] = None,
@@ -262,9 +345,26 @@ class CadenaModelos:
                     raise RuntimeError("Ningún modelo respondió a tiempo. " + " | ".join(causas))
                 t0 = self._reloj()
                 json_valido = None
+                fases: Dict[str, int] = {}
+                restante = None if self.plazo is None else self.plazo - (t0 - inicio)
+                corta_el_plazo = restante is not None and restante < self.timeout
+                espera = restante if corta_el_plazo else self.timeout
+                llamada = self._llamadas[modelo.proveedor]
+                clave = clave_de(modelo.proveedor, self._leer)
                 try:
-                    texto = self._llamadas[modelo.proveedor](
-                        modelo, clave_de(modelo.proveedor, self._leer), prompt, self.timeout, self.rapido)
+                    try:
+                        texto = _con_espera(lambda: llamada(modelo, clave, prompt, self.timeout, self.rapido),
+                                            espera, fases)
+                    except _Vencido:
+                        fases = dict(fases)  # lo que alcanzó a medir (si hay conexión, la lenta fue la respuesta)
+                        if corta_el_plazo:
+                            self._medir(proveedor=modelo.proveedor, modelo=modelo.nombre, tarea=tarea, intento=intento,
+                                        duracion_ms=int((self._reloj() - t0) * 1000), ok=False, json_valido=None,
+                                        error=f"sin tiempo (plazo de {self.plazo:.0f} s)", **_fases_de(fases))
+                            causas.append(f"{modelo.etiqueta}: sin tiempo (plazo de {self.plazo:.0f} s)")
+                            raise RuntimeError("Ningún modelo respondió a tiempo. " + " | ".join(causas))
+                        raise ErrorModelo(f"{modelo.proveedor}: tiempo agotado ({self.timeout:.0f} s)",
+                                          pasajero=True, por_tiempo=True)
                     try:
                         datos = json_de_respuesta(texto)
                     except ValueError as e:
@@ -272,7 +372,8 @@ class CadenaModelos:
                         raise ErrorModelo(f"{modelo.proveedor}: {e}", pasajero=True, json_valido=False) from e
                     json_valido = True
                     self._medir(proveedor=modelo.proveedor, modelo=modelo.nombre, tarea=tarea, intento=intento,
-                                duracion_ms=int((self._reloj() - t0) * 1000), ok=True, json_valido=True, error=None)
+                                duracion_ms=int((self._reloj() - t0) * 1000), ok=True, json_valido=True, error=None,
+                                **_fases_de(fases))
                     if len(disponibles) > 1 and (modelo is not disponibles[0] or intento > 1):
                         print(f"[INFO] IA: respondió {modelo.etiqueta} (intento {intento}).")
                     return datos
@@ -280,7 +381,7 @@ class CadenaModelos:
                     self._medir(proveedor=modelo.proveedor, modelo=modelo.nombre, tarea=tarea, intento=intento,
                                 duracion_ms=int((self._reloj() - t0) * 1000), ok=False,
                                 json_valido=e.json_valido if e.json_valido is not None else json_valido,
-                                error=str(e)[:200])
+                                error=str(e)[:200], **_fases_de(dict(fases)))
                     causas.append(f"{modelo.etiqueta} (intento {intento}): {e}")
                     print(f"[WARN] IA: {modelo.etiqueta} falló (intento {intento}): {e}")
                     if not e.pasajero:

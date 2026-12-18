@@ -195,7 +195,7 @@ def test_proveedor_compatible_con_openai(monkeypatch):
     monkeypatch.setattr(modelos_ia.requests, "post", post)
     texto = modelos_ia._llamar_openai(Modelo("groq", "m1"), "CLAVE", "prompt", 12, True)
     assert texto == OK
-    assert enviado["url"].startswith("https://api.groq.com/") and enviado["timeout"] == (10, 12)
+    assert enviado["url"].startswith("https://api.groq.com/") and enviado["timeout"] == (4, 12)
     assert enviado["stream"] and enviado["body"]["max_tokens"] == modelos_ia.MAX_TOKENS_SALIDA
     assert enviado["headers"]["Authorization"] == "Bearer CLAVE" and enviado["body"]["model"] == "m1"
 
@@ -273,3 +273,128 @@ def test_avisa_json_invalido_y_umbrales_sin_historia():
 
 def test_con_pocas_llamadas_no_avisa():
     assert salud_ia.avisos([fila("groq/b", "ultimas_24h", 3, errores=3)]) == []
+
+
+# ---------- Tiempos de punta a punta (hilo aparte) ----------
+import threading  # noqa: E402
+import time  # noqa: E402
+
+# Límites chicos para que los tests duren décimas de segundo (en la app son 12 s y 40 s)
+TIMEOUT, PLAZO, MARGEN = 0.4, 1.0, 0.25
+
+
+def cadena_real(llamadas, medidas=None, lista="groq/lento, openrouter/rapido, cerebras/tercero"):
+    claves = {"GROQ_API_KEY": "q", "OPENROUTER_API_KEY": "o", "CEREBRAS_API_KEY": "c"}
+    c = CadenaModelos(leer_lista(lista), rapido=True, medidor=(medidas.append if medidas is not None else None),
+                      leer=lambda k: claves.get(k, ""), llamadas=llamadas)
+    c.timeout, c.plazo = TIMEOUT, PLAZO
+    return c
+
+
+def post_openai_falso(conexion_s=0.0, respuesta_s=0.0, contenido=OK):
+    """requests.post simulado: conectarse tarda conexion_s y la respuesta respuesta_s (reloj real)."""
+    def post(url, headers, json, timeout, stream):
+        t0 = time.monotonic()
+        time.sleep(conexion_s)
+        modelos_ia._anotar("conexion_ms", time.monotonic() - t0)  # lo que anota connect() de urllib3
+        resp = FakeResp(200, respuesta_openai(contenido))
+        cuerpo = resp.partes
+
+        def partes():
+            time.sleep(respuesta_s)
+            yield from cuerpo
+        resp.partes = partes()
+        return resp
+    return post
+
+
+@pytest.mark.parametrize("lento", ["conexion", "respuesta"])
+def test_conexion_o_respuesta_lenta_pasa_al_siguiente_dentro_del_limite(monkeypatch, lento):
+    posts = {"lento": post_openai_falso(**{f"{lento}_s": 3.0}), "rapido": post_openai_falso()}
+    monkeypatch.setattr(modelos_ia.requests, "post", lambda url, **k: posts[k["json"]["model"]](url, **k))
+    medidas = []
+    c = cadena_real({p: modelos_ia._llamar_openai for p in modelos_ia.PROVEEDORES}, medidas)
+    t0 = time.monotonic()
+    assert c.generar_json("p") == [{"id": 0}]
+    assert time.monotonic() - t0 < TIMEOUT + MARGEN            # no esperó los 3 s del lento
+    corte, ok = medidas
+    assert (corte["modelo"], corte["ok"], ok["modelo"], ok["ok"]) == ("lento", False, "rapido", True)
+    assert "tiempo agotado" in corte["error"]
+    if lento == "conexion":   # no terminó de conectarse: no hay ninguna fase medida
+        assert corte["conexion_ms"] is None and corte["respuesta_ms"] is None
+    else:                     # se conectó y la que tardó fue la respuesta
+        assert corte["conexion_ms"] is not None and corte["respuesta_ms"] is None
+    assert ok["conexion_ms"] is not None and ok["respuesta_ms"] is not None
+
+
+def test_el_plazo_total_corta_una_llamada_en_curso():
+    llamados = []
+
+    def lenta(modelo, clave, prompt, timeout, rapido):
+        llamados.append(modelo.nombre)
+        time.sleep(0.75 if modelo.nombre == "a" else 5)  # a: falla pasado el límite de llamada; b: se cuelga
+        raise ErrorModelo("503", pasajero=True)
+    medidas = []
+    c = cadena_real({p: lenta for p in modelos_ia.PROVEEDORES}, medidas, lista="groq/a, openrouter/b, cerebras/c")
+    c.plazo = 0.6  # a se corta a los 0,4 s (límite por llamada); a b le quedan 0,2 s del plazo total
+    t0 = time.monotonic()
+    with pytest.raises(RuntimeError, match="a tiempo"):
+        c.generar_json("p")
+    transcurrido = time.monotonic() - t0
+    assert 0.55 <= transcurrido < 0.6 + MARGEN                 # cortó en el plazo total, con b todavía en curso
+    assert llamados == ["a", "b"]                               # c no se llegó a probar
+    assert medidas[-1]["error"].startswith("sin tiempo")
+
+
+def test_no_espera_al_hilo_viejo_y_descarta_su_respuesta():
+    terminado = threading.Event()
+
+    def llamada(modelo, clave, prompt, timeout, rapido):
+        if modelo.nombre == "lento":
+            time.sleep(TIMEOUT + 0.3)
+            terminado.set()
+            return '[{"id": "VIEJA"}]'
+        return OK
+    c = cadena_real({p: llamada for p in modelos_ia.PROVEEDORES})
+    assert c.generar_json("p") == [{"id": 0}]
+    assert not terminado.is_set()                               # siguió sin esperarlo
+    assert terminado.wait(2)                                    # el hilo viejo termina solo, sin romper nada
+
+
+def test_respuesta_que_llega_pasado_el_limite_se_corta_aunque_el_reloj_no_avance(monkeypatch):
+    """El error de la fila 35: límite 0 y reloj de 15,6 ms; con "ahora > límite" la aceptaba."""
+    monkeypatch.setattr(modelos_ia.time, "monotonic", lambda: 100.0)  # reloj quieto
+    resp = FakeResp(200, respuesta_openai(OK))
+    with pytest.raises(ErrorModelo, match="tiempo agotado"):
+        modelos_ia._leer_con_plazo(resp, 0.0, "groq", 12)
+    assert resp.cerrada
+
+
+def test_mide_la_conexion_real_de_urllib3():
+    """connect() de urllib3 queda envuelto: una llamada de verdad a un servidor local anota las dos fases."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Servidor(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            cuerpo = __import__("json").dumps(respuesta_openai(OK)).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(cuerpo)))
+            self.end_headers()
+            self.wfile.write(cuerpo)
+
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 0), Servidor)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        urls = dict(modelos_ia.URLS_OPENAI, groq=f"http://127.0.0.1:{srv.server_port}/v1/chat/completions")
+        fases = {}
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(modelos_ia, "URLS_OPENAI", urls)
+            texto = modelos_ia._con_espera(
+                lambda: modelos_ia._llamar_openai(Modelo("groq", "m"), "k", "p", 5, True), 5, fases)
+        assert texto == OK
+        assert set(fases) == {"conexion_ms", "respuesta_ms"} and all(v >= 0 for v in fases.values())
+    finally:
+        srv.shutdown()
