@@ -503,7 +503,9 @@ def main():
         col1, col2, col3, col4 = st.columns(4)
         col1.metric("Ingresos", pesos(metrics['ingresos']))
         col2.metric("Gastos", pesos(metrics['gastos']), delta_color="inverse")
-        col3.metric("Ahorro", pesos(metrics['ahorro']))
+        col3.metric("Ahorro", pesos(metrics['ahorro']),
+                    delta=f"{pesos(metrics['invertido'])} invertido", delta_color="off", delta_arrow="off",
+                    help="Ingresos menos gastos: lo invertido más lo que quedó líquido.")
         col4.metric("Balance Líquido", pesos(metrics['balance']))
 
     st.markdown("---")
@@ -512,11 +514,7 @@ def main():
     c_diag1, c_diag2 = st.columns([1, 2])
     
     with c_diag1:
-        health_pct, status, msg = analytics.calculate_health_kpi(
-            metrics['ingresos'], 
-            metrics['ahorro'], 
-            metrics['balance']
-        )
+        health_pct, status, msg = analytics.calculate_health_kpi(metrics['ingresos'], metrics['ahorro'])
         if status == "SALUDABLE":
             st.success(msg)
         else:
@@ -526,7 +524,7 @@ def main():
         # st.write("debug meta...", analytics.meta_config)
 
     with c_diag2:
-        capital_actual = metrics['ahorro'] + metrics['balance'] 
+        capital_actual = metrics['ahorro']  # mismo número que la tarjeta Ahorro
         meta_data = analytics.calculate_meta_status(capital_actual)
 
         progreso = meta_data['progreso_pct']

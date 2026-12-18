@@ -207,11 +207,12 @@ def test_venta_de_activos_no_es_ingreso():
     a = FinancialAnalytics(datos)
     m = a.calculate_basic_metrics()
     assert m["ingresos"] == 500000              # la venta de dólares no suma como ingreso
-    assert m["ahorro"] == 140000 - 72500        # ahorro neto
+    assert m["invertido"] == 140000 - 72500     # compras menos ventas de activos
+    assert m["ahorro"] == 500000 - 30000        # ingresos menos gastos
     assert m["balance"] == 500000 - 30000 - (140000 - 72500)
     assert a.get_fiscal_summary()["total_facturado"] == 500000
     evo = a.get_monthly_evolution_table().iloc[0]
-    assert (evo["Ingresos"], evo["Ahorro"]) == (500000, 67500)
+    assert (evo["Ingresos"], evo["Ahorro"]) == (500000, 470000)
 
 
 def test_dashboard_sin_columna_de_activos_sigue_funcionando():

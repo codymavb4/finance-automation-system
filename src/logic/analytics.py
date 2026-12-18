@@ -1,6 +1,7 @@
 import pandas as pd
 from typing import Dict, Any, List, Tuple
 from datetime import datetime
+from src.logic.formato import porcentaje
 
 class FinancialAnalytics:
     def __init__(self, data: List[Dict[str, Any]], meta_config: List[List[str]] = None):
@@ -42,44 +43,49 @@ class FinancialAnalytics:
         return df
 
     def calculate_basic_metrics(self) -> Dict[str, float]:
-        if self.df.empty:
-            return {'ingresos': 0.0, 'gastos': 0.0, 'ahorro': 0.0, 'balance': 0.0}
+        return self._cuentas(self.df)
 
-        ingresos = self.df[self._ingresos_mask()]['Monto'].sum()
-        df_neg = self.df[self.df['Monto'] < 0]
+    def _cuentas(self, df: pd.DataFrame) -> Dict[str, float]:
+        """La cuenta del ahorro, en un solo lugar (tarjetas, tasa, meta y tabla mensual):
+          ahorro    = ingresos - gastos         (todo lo que no gastaste)
+          invertido = compras de activos - ventas de activos
+          balance   = ahorro - invertido        (lo que quedó líquido)
+        Las ventas de activos no son ingresos y las compras no son gastos."""
+        if df.empty:
+            return {'ingresos': 0.0, 'gastos': 0.0, 'ahorro': 0.0, 'invertido': 0.0, 'balance': 0.0}
 
-        # Ahorro neto: lo que se compró menos lo que se vendió de activos
-        ahorro = df_neg[df_neg['Categoría'] == 'Ahorro e Inversion']['Monto'].abs().sum() \
-            - self.df[self.df['Es_Venta_Activo']]['Monto'].sum()
-        gastos = df_neg[df_neg['Categoría'] != 'Ahorro e Inversion']['Monto'].abs().sum()
-        balance = ingresos - gastos - ahorro
+        es_venta = df['Es_Venta_Activo']
+        ingresos = df[(df['Monto'] > 0) & ~es_venta]['Monto'].sum()
+        negativos = df[df['Monto'] < 0]
+        es_inversion = negativos['Categoría'] == 'Ahorro e Inversion'
+        gastos = negativos[~es_inversion]['Monto'].abs().sum()
+        invertido = negativos[es_inversion]['Monto'].abs().sum() - df[es_venta]['Monto'].sum()
+        ahorro = ingresos - gastos
 
         return {
             'ingresos': float(ingresos),
             'gastos': float(gastos),
             'ahorro': float(ahorro),
-            'balance': float(balance)
+            'invertido': float(invertido),
+            'balance': float(ahorro - invertido),
         }
 
     def _ingresos_mask(self) -> pd.Series:
         """Montos positivos que son ingresos de verdad (no ventas de dólares, CEDEARs o cripto)."""
         return (self.df['Monto'] > 0) & ~self.df['Es_Venta_Activo']
 
-    def calculate_health_kpi(self, ingresos: float, ahorro: float, balance: float) -> Tuple[float, str, str]:
-        """
-        Calcula la salud financiera.
-        Formula Excel (Legacy): (Ahorro + Balance) / Ingresos.
-        """
+    def calculate_health_kpi(self, ingresos: float, ahorro: float) -> Tuple[float, str, str]:
+        """Tasa de ahorro = ahorro / ingresos (ahorro = ingresos - gastos, ver _cuentas)."""
         if ingresos == 0:
             return 0.0, "ALERTA", "⚠️ Sin ingresos registrados."
-            
-        rate = (ahorro + balance) / ingresos
+
+        rate = ahorro / ingresos
         pct = rate * 100
-        
+
         if rate > 0.2:
-            return pct, "SALUDABLE", f"✅ SALUDABLE: Tasa de ahorro del {pct:.1f}%."
+            return pct, "SALUDABLE", f"✅ SALUDABLE: Tasa de ahorro del {porcentaje(rate, 1)}."
         else:
-            return pct, "ALERTA", f"⚠️ ALERTA: Ahorro bajo ({pct:.1f}%). Ideal > 20%."
+            return pct, "ALERTA", f"⚠️ ALERTA: Ahorro bajo ({porcentaje(rate, 1)}). Ideal > 20 %."
 
     def calculate_meta_status(self, balance_acumulado: float) -> Dict[str, Any]:
         """
@@ -164,32 +170,16 @@ class FinancialAnalytics:
         return top_expenses
 
     def get_monthly_evolution_table(self) -> pd.DataFrame:
+        """Por mes, con la misma cuenta que las tarjetas (_cuentas)."""
+        columnas = ['Mes', 'Ingresos', 'Gastos', 'Ahorro', 'Balance']
         if self.df.empty:
-            return pd.DataFrame(columns=['Mes', 'Ingresos', 'Gastos', 'Ahorro', 'Balance'])
-
-        ingresos = self.df[self._ingresos_mask()].groupby('Mes')['Monto'].sum()
-        gastos = self.df[(self.df['Monto'] < 0) & (self.df['Categoría'] != 'Ahorro e Inversion')].groupby('Mes')['Monto'].sum().abs()
-        # Ahorro neto del mes: compras de activos menos ventas (puede ser negativo si vendiste más)
-        compras = self.df[(self.df['Monto'] < 0) & (self.df['Categoría'] == 'Ahorro e Inversion')].groupby('Mes')['Monto'].sum().abs()
-        ventas = self.df[self.df['Es_Venta_Activo']].groupby('Mes')['Monto'].sum()
-        ahorro = compras.sub(ventas, fill_value=0)
-
-        evolution = pd.DataFrame({
-            'Ingresos': ingresos,
-            'Gastos': gastos,
-            'Ahorro': ahorro
-        }).fillna(0)
-        
-        evolution['Balance'] = evolution['Ingresos'] - evolution['Gastos'] - evolution['Ahorro']
-        evolution = evolution.reset_index()
-        
-        if 'index' in evolution.columns:
-            evolution = evolution.rename(columns={'index': 'Mes'})
-            
-        if 'Mes' in evolution.columns:
-            evolution = evolution.sort_values('Mes')
-        
-        return evolution
+            return pd.DataFrame(columns=columnas)
+        filas = []
+        for mes, grupo in self.df.groupby('Mes'):
+            c = self._cuentas(grupo)
+            filas.append({'Mes': mes, 'Ingresos': c['ingresos'], 'Gastos': c['gastos'],
+                          'Ahorro': c['ahorro'], 'Balance': c['balance']})
+        return pd.DataFrame(filas, columns=columnas).sort_values('Mes').reset_index(drop=True)
 
     def get_expense_distribution(self) -> pd.DataFrame:
         return self.get_top_expenses()
