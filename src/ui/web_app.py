@@ -19,6 +19,7 @@ from src.data import obtener_repositorio
 from src.data.base import meta_como_filas
 from src.logic.carga import cargar_texto, mensaje_carga
 from src.logic.formato import cantidad, escapar_markdown, pesos, porcentaje
+from src.ui.cotizaciones import html_cotizaciones, tarjetas_cotizacion
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
@@ -213,9 +214,10 @@ def estilo_grafico(fig, leyenda_abajo: bool = True):
     return fig
 
 
-@st.cache_resource(show_spinner=False)
+@st.cache_resource(show_spinner=False, ttl=3600)
 def get_dolar_service():
-    """Una sola instancia compartida: su caché interna (1 h) evita llamar a DolarApi en cada clic."""
+    """Una sola instancia compartida: su caché interna (1 h) evita llamar a DolarApi en cada clic.
+    Se rehace cada hora: una instancia creada con código viejo no puede quedar viva para siempre."""
     from src.services.dolar_api import DolarMarketService
     return DolarMarketService()
 
@@ -645,36 +647,9 @@ def main():
             # --- TICKER DE COTIZACIONES ---
             st.markdown("### 💵 Cotizaciones de Mercado (Referencia)")
             
-            # Helper para cards de cotización
-            def rate_card(label, buy, sell):
-                return f"""
-                <div style="background-color: #262730; border: 1px solid #3d3d3d; border-radius: 8px; padding: 12px; text-align: center; margin-bottom: 10px;">
-                    <div style="font-size: 1rem; color: #ddd; font-weight: bold; margin-bottom: 8px; border-bottom: 1px solid #444; padding-bottom: 4px;">{label}</div>
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <div style="text-align: center; flex: 1;">
-                            <span style="font-size: 0.75rem; color: #aaa; letter-spacing: 1px;">COMPRA</span><br>
-                            <span style="font-size: 1.2rem; color: #00cc96; font-weight: 600;">{pesos(buy)}</span>
-                        </div>
-                        <div style="border-left: 1px solid #444; height: 35px; margin: 0 5px;"></div>
-                        <div style="text-align: center; flex: 1;">
-                            <span style="font-size: 0.75rem; color: #aaa; letter-spacing: 1px;">VENTA</span><br>
-                            <span style="font-size: 1.2rem; color: #ef553b; font-weight: 600;">{pesos(sell)}</span>
-                        </div>
-                    </div>
-                </div>
-                """
+            # Las 4 tarjetas en un solo bloque, cada nombre con su propia cotización (src/ui/cotizaciones.py)
+            st.markdown(html_cotizaciones(tarjetas_cotizacion(dolar_srv)), unsafe_allow_html=True)
 
-            c_tick1, c_tick2, c_tick3, c_tick4 = st.columns(4)
-            
-            with c_tick1:
-                st.markdown(rate_card("Dolar Blue", dolar_srv.get_rate('blue', 'compra'), dolar_srv.get_rate('blue', 'venta')), unsafe_allow_html=True)
-            with c_tick2:
-                st.markdown(rate_card("Dolar Oficial", dolar_srv.get_rate('oficial', 'compra'), dolar_srv.get_rate('oficial', 'venta')), unsafe_allow_html=True)
-            with c_tick3:
-                st.markdown(rate_card("Dolar MEP", dolar_srv.get_rate('mep', 'compra'), dolar_srv.get_rate('mep', 'venta')), unsafe_allow_html=True)
-            with c_tick4:
-                st.markdown(rate_card("Dolar CCL", dolar_srv.get_rate('ccl', 'compra'), dolar_srv.get_rate('ccl', 'venta')), unsafe_allow_html=True)
-            
             st.divider()
 
             with st.spinner("Calculando valorizaciones..."):
