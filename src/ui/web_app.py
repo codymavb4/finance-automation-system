@@ -20,7 +20,7 @@ from src.data.base import meta_como_filas
 from src.logic.carga import cargar_texto, mensaje_carga
 from src.logic.formato import cantidad, dolares, escapar_markdown, pesos, plazo_meta, porcentaje
 from src.ui.cotizaciones import html_cotizaciones, tarjetas_cotizacion
-from src.ui.tabla_activos import tabla_activos
+from src.ui.tabla_activos import linea_fuentes, tabla_activos
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
@@ -118,6 +118,14 @@ def render_footer():
 def verificacion_requerida() -> bool:
     """Activada por defecto. Solo se apaga con REQUIRE_EMAIL_VERIFICATION = "false" (emergencias)."""
     return get_setting("REQUIRE_EMAIL_VERIFICATION").lower() not in ("false", "0", "no")
+
+
+@st.cache_resource(show_spinner=False, ttl=3600)
+def get_servicio_precios():
+    """Precios de CEDEARs y cripto (src/services/precios.py): caché compartida; el último precio
+    conocido se guarda en la base (tabla precios). Se rehace cada hora, como el del dólar."""
+    from src.services.precios import ServicioPrecios
+    return ServicioPrecios(almacen=get_repositorio(), coingecko_clave=get_setting("COINGECKO_API_KEY"))
 
 
 # --- CAPA DE DATOS (Sheets o Postgres según DATA_BACKEND) ---
@@ -640,7 +648,13 @@ def main():
         if not tenencias:
             st.info("No se detectaron activos en tu portafolio aún.")
         else:
-            # 2. Obtener cotizaciones en vivo
+            # 2. Cotizaciones: los precios de CEDEARs y cripto se piden en otro hilo mientras se
+            #    dibujan las del dólar, así abrir Patrimonio tarda lo que la fuente más lenta
+            from concurrent.futures import ThreadPoolExecutor
+            claves = patrimonio.claves_de_precio(tenencias)
+            hilo_precios = ThreadPoolExecutor(max_workers=1)
+            pedido_precios = hilo_precios.submit(get_servicio_precios().precios, claves) if claves else None
+            hilo_precios.shutdown(wait=False)
             dolar_srv = get_dolar_service()
             
             # --- TICKER DE COTIZACIONES ---
@@ -651,8 +665,13 @@ def main():
 
             st.divider()
 
-            with st.spinner("Calculando valorizaciones..."):
-                valuaciones = patrimonio.valuar(tenencias, dolar_srv)
+            with st.spinner("Buscando precios..."):
+                try:  # un error inesperado de las fuentes no rompe Patrimonio: esos activos quedan al costo
+                    precios = pedido_precios.result() if pedido_precios else None
+                except Exception as e:
+                    print(f"[WARN] Precios por símbolo: {type(e).__name__}")
+                    precios = None
+                valuaciones = patrimonio.valuar(tenencias, dolar_srv, precios)
 
             total_invested = sum(v.tenencia.costo for v in valuaciones)
             total_current_val = sum(v.valor for v in valuaciones)
@@ -680,7 +699,7 @@ def main():
 
             if al_costo:
                 st.caption("ℹ️ Los activos sin cotización se muestran a lo que pagaste, sin ganancia ni pérdida: "
-                           "nunca se inventa un precio. La cotización de CEDEARs y cripto por símbolo llega en la próxima versión.")
+                           "nunca se inventa un precio.")
 
             st.divider()
 
@@ -689,6 +708,9 @@ def main():
             st.dataframe(df_portfolio, width="stretch", hide_index=True)
             for nota in notas:
                 st.caption(f"— {escapar_markdown(nota)}")
+            fuentes = linea_fuentes(precios)
+            if fuentes:
+                st.caption(fuentes)
 
     st.markdown(render_footer(), unsafe_allow_html=True)
 

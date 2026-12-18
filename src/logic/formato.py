@@ -29,6 +29,15 @@ def pesos(valor: Any, decimales: int = 0) -> str:
     return f"{menos}$\u00a0{texto}"  # espacio que no se parte: "$" y el número nunca quedan en líneas distintas
 
 
+def pesos_corto(valor: Any) -> str:
+    """Para columnas angostas: desde un millón, "$ 78,6 M"; abajo, como pesos()."""
+    numero = _a_numero(valor)
+    if numero is None or abs(numero) < 1_000_000:
+        return pesos(valor)
+    signo = "−\u2060" if numero < 0 else ""
+    return f"{signo}$\u00a0{_separadores(f'{abs(numero) / 1_000_000:,.1f}')}\u00a0M"
+
+
 def dolares(valor: Any) -> str:
     """26.6666 -> "US$ 26,67"; vacío -> "US$ —"."""
     numero = _a_numero(valor)

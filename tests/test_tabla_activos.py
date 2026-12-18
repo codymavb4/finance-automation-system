@@ -43,3 +43,20 @@ def test_tus_dolares_al_oficial_usa_la_compra_como_la_tabla():
     assert (round(usd, 2), cotizacion, round(en_pesos)) == (26.67, 1600, 42667)   # compra, no venta (1650)
     fila_dolar = next(v for v in patrimonio.valuar(tenencias, srv) if v.tenencia.nombre == "Dolar Oficial")
     assert round(fila_dolar.valor) == round(en_pesos)                              # tarjeta y tabla, mismo número
+
+
+# ---------- Paso 7: precios por símbolo en la tabla ----------
+def test_precio_corto_y_linea_de_fuentes():
+    from datetime import datetime, timezone
+    from src.logic.formato import pesos_corto
+    from src.services.precios import Cotizacion, ResultadoPrecios
+    from src.ui.tabla_activos import linea_fuentes
+    plano = lambda t: t.replace("\u00a0", " ").replace("\u2060", "")  # noqa: E731
+    assert plano(pesos_corto(78618833)) == "$ 78,6 M" and plano(pesos_corto(29520)) == "$ 29.520"
+    hora = datetime(2026, 12, 18, 18, 30, tzinfo=timezone.utc)
+    r = ResultadoPrecios(cotizaciones={
+        ("CEDEAR", "AAPL"): Cotizacion("CEDEAR", "AAPL", 29520, "data912", "compra", hora),
+        ("Crypto", "BTC"): Cotizacion("Crypto", "BTC", 78618833, "CriptoYa", "compra", hora.replace(minute=32)),
+        ("CEDEAR", "KO"): Cotizacion("CEDEAR", "KO", 1, "BYMA", "compra", hora, guardada=True)})  # guardada: no va
+    assert linea_fuentes(r) == "Precios: CriptoYa 15:32 · data912 (con demora) 15:30"
+    assert linea_fuentes(ResultadoPrecios()) == "" and linea_fuentes(None) == ""
