@@ -268,6 +268,12 @@ def test_diccionario_de_jerga(repo):
     repo.borrar_jerga(mia["id"])
     assert all(e["id"] != mia["id"] for e in repo.listar_jerga())
 
+    # Depende del monto (6b): la categoría por monto marca el concepto y no se usa
+    repo.aprender_jerga(ids[1], [Observacion("zzbirra", "Gastos Hormiga", "Gasto", "Birra", por_monto=True)], "carga4")
+    otra = next(e for e in repo.listar_jerga() if e["concepto"] == "zzbirra" and e["usuario_id"] == ids[1])
+    assert (otra["estado"], otra["conflicto"]) == ("por_monto", "Gastos Hormiga · Gasto")
+    assert repo.buscar_jerga(ids[1], ["zzbirra"]) == {}
+
     antes = repo.resumen_jerga().get("sombra", {}).get("sombra_aciertos_total", 0)
     hoy = date.today()
     repo.contar_jerga(hoy, "sombra", {"movimientos": 2, "sombra_aciertos": 1})

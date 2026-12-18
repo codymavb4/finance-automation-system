@@ -245,7 +245,7 @@ create table if not exists jerga (
     tipo            text        not null check (tipo in ('Gasto', 'Ingreso')),
     descripcion     text        not null,
     estado          text        not null default 'candidata'
-                                check (estado in ('candidata', 'activa', 'en_conflicto', 'bloqueada')),
+                                check (estado in ('candidata', 'activa', 'en_conflicto', 'bloqueada', 'por_monto')),
     observaciones   integer     not null default 1 check (observaciones >= 0),  -- cargas en que la IA dio lo mismo
     ultima_carga    text,                       -- marca de la última carga que contó (no cuenta dos veces la misma)
     conflicto       text,                       -- lo distinto que respondió la IA ("Salidas · Gasto"), para el admin

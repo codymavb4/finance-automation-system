@@ -6,6 +6,8 @@ concepto ("birra") se busca en un diccionario. Lo que la IA responde para esos t
   - Por usuario. Una entrada empieza "candidata" y pasa a "activa" cuando la IA dio la misma
     categoría y el mismo tipo en 2 cargas distintas. Si después la IA responde otra cosa, queda
     "en_conflicto" y no se usa hasta que el admin decida. El admin también puede bloquearla.
+  - Si la IA elige una categoría que depende del monto (categorias_por_monto, ej. Gastos Hormiga),
+    el concepto queda "por_monto" (Depende del monto): va siempre a la IA hasta que el admin decida.
   - Compartida (usuario_id null): solo la crea el admin, cuando 3 usuarios tienen la misma activa.
   - Nunca se guarda el monto ni el texto completo: solo el concepto normalizado.
 
@@ -137,6 +139,7 @@ class Observacion:
     categoria: str
     tipo: str
     descripcion: str
+    por_monto: bool = False   # la IA eligió una categoría que depende del monto
 
 
 def aprendible(res: Dict[str, Any], atajo: Atajo, categorias: Set[str]) -> bool:
@@ -154,11 +157,17 @@ def aprendible(res: Dict[str, Any], atajo: Atajo, categorias: Set[str]) -> bool:
 
 def siguiente_estado(entrada: Optional[Dict[str, Any]], obs: Observacion, carga: str) -> Optional[Dict[str, Any]]:
     """Qué escribir en la entrada (personal) después de que la IA respondió `obs`. None: no cambia nada."""
+    if entrada is not None and entrada["estado"] in ("bloqueada", "en_conflicto", "por_monto"):
+        return None                                      # decide el admin
+    if obs.por_monto:                                    # la palabra sola no alcanza: siempre a la IA
+        if entrada is None:
+            return {"categoria": obs.categoria, "tipo": obs.tipo, "descripcion": obs.descripcion,
+                    "estado": "por_monto", "observaciones": 0, "ultima_carga": carga, "conflicto": None}
+        return {**_campos(entrada), "estado": "por_monto", "ultima_carga": carga,
+                "conflicto": f"{obs.categoria} · {obs.tipo}"}
     if entrada is None:
         return {"categoria": obs.categoria, "tipo": obs.tipo, "descripcion": obs.descripcion,
                 "estado": "candidata", "observaciones": 1, "ultima_carga": carga, "conflicto": None}
-    if entrada["estado"] in ("bloqueada", "en_conflicto"):
-        return None
     if (entrada["categoria"], entrada["tipo"]) != (obs.categoria, obs.tipo):
         return {**_campos(entrada), "estado": "en_conflicto", "conflicto": f"{obs.categoria} · {obs.tipo}"}
     if entrada.get("ultima_carga") == carga:
@@ -254,8 +263,9 @@ class Diccionario:
             acerto = ok and (e["categoria"], e["tipo"]) == (res.get("categoria"), res.get("tipo"))
             self.contadores["sombra_aciertos" if acerto else "sombra_fallos"] += 1
         if ok:
+            por_monto = res["categoria"] in (self.config or config_jerga()).get("categorias_por_monto", set())
             self.pendientes.append(Observacion(a.concepto, res["categoria"], res["tipo"],
-                                               str(res["descripcion"]).strip().title()))
+                                               str(res["descripcion"]).strip().title(), por_monto))
 
     def cerrar(self, movimientos: int, llamo_ia: bool) -> None:
         self.contadores["movimientos"] = movimientos
@@ -274,7 +284,8 @@ class Diccionario:
             print(f"[WARN] No se pudo actualizar el diccionario de jerga: {type(e).__name__}")
 
 
-ESTADOS = {"activa": "Activa", "candidata": "Candidata", "en_conflicto": "En conflicto", "bloqueada": "Bloqueada"}
+ESTADOS = {"activa": "Activa", "candidata": "Candidata", "en_conflicto": "En conflicto",
+           "por_monto": "Depende del monto", "bloqueada": "Bloqueada"}
 
 
 def cifras_panel(resumen: Dict[str, Dict[str, int]]) -> Dict[str, Any]:

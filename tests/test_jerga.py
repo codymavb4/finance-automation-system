@@ -312,3 +312,43 @@ def test_hora_de_lectura_del_panel_en_argentina():
     from datetime import timezone
     from src.ui.admin_panel import hora_de_lectura
     assert hora_de_lectura(datetime(2026, 12, 18, 20, 35, tzinfo=timezone.utc)) == "17:35"
+
+
+# ---------- Depende del monto ----------
+HORMIGA = Observacion("birra", "Gastos Hormiga", "Gasto", "Birra", por_monto=True)
+
+
+def test_categoria_por_monto_marca_el_concepto():
+    e = siguiente_estado(None, HORMIGA, "c1")
+    assert (e["estado"], e["observaciones"]) == ("por_monto", 0)          # nueva: marcada de entrada
+    activa = {**siguiente_estado(None, OBS, "c1"), "estado": "activa", "observaciones": 2}
+    e = siguiente_estado(activa, HORMIGA, "c2")
+    assert (e["estado"], e["categoria"], e["conflicto"]) == ("por_monto", "Varios", "Gastos Hormiga · Gasto")
+    assert siguiente_estado(e, OBS, "c3") is None                          # queda marcada: decide el admin
+    assert siguiente_estado({**activa, "estado": "bloqueada"}, HORMIGA, "c4") is None
+    otra = siguiente_estado(activa, Observacion("birra", "Supermercado", "Gasto", "Birra"), "c5")
+    assert otra["estado"] == "en_conflicto"                               # un conflicto real sigue siendo conflicto
+
+
+def test_por_monto_no_se_usa_ni_deja_pasar_la_compartida():
+    comp = {"id": 1, "usuario_id": None, "concepto": "birra", "estado": "activa", "categoria": "Varios"}
+    pers = {"id": 2, "usuario_id": 7, "concepto": "birra", "estado": "por_monto", "categoria": "Varios"}
+    assert jerga.elegir_entradas([comp, pers], ["birra"]) == {}
+
+
+def test_sombra_marca_depende_del_monto_y_activo_va_a_la_ia(monkeypatch):
+    monkeypatch.setenv("JERGA_JSON", json.dumps({"relleno": [], "multiplicadores": {},
+                                                 "categorias_por_monto": ["Supermercado"]}))
+    jerga.config_jerga.cache_clear()
+    repo = RepoMem()
+    activar_birra(repo)
+    cargar(repo, "birra 9000", [{**BIRRA, "amount": 9000, "categoria": "Supermercado"}], "sombra")
+    assert repo.filas[(7, "birra")]["estado"] == "por_monto"
+    assert repo.diaria["sombra"]["sombra_fallos"] == 1                    # el diccionario habría errado
+    _, llamadas = cargar(repo, "birra 9000", [BIRRA], "activo")
+    assert len(llamadas) == 1                                             # marcado: siempre a la IA
+    assert repo.filas[(7, "birra")]["estado"] == "por_monto"
+
+
+def test_estado_depende_del_monto_en_el_panel():
+    assert jerga.ESTADOS["por_monto"] == "Depende del monto"

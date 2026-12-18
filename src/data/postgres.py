@@ -287,8 +287,8 @@ class RepositorioPostgres(RepositorioDatos):
             cur.execute("select j.id, j.usuario_id, coalesce(u.nombre, '') as usuario, j.concepto, j.categoria, j.tipo, "
                         "j.descripcion, j.estado, j.observaciones, j.conflicto, j.usos, j.ultimo_uso "
                         "from jerga j left join usuarios u on u.id = j.usuario_id "
-                        "order by case j.estado when 'en_conflicto' then 0 when 'activa' then 1 "
-                        "when 'candidata' then 2 else 3 end, j.usos desc, j.concepto")
+                        "order by case j.estado when 'en_conflicto' then 0 when 'por_monto' then 1 "
+                        "when 'activa' then 2 when 'candidata' then 3 else 4 end, j.usos desc, j.concepto")
             return [dict(f) for f in cur.fetchall()]
 
     def resumen_jerga(self) -> Dict[str, Dict[str, int]]:

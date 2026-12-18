@@ -4,5 +4,6 @@
               "pague", "gaste", "compre", "pesos", "ars"],
   "multiplicadores": {"mil": 1000, "k": 1000},
   "a_la_ia": [],
-  "monto_minimo_atajo": 0
+  "monto_minimo_atajo": 0,
+  "categorias_por_monto": []
 }
