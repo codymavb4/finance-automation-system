@@ -3,5 +3,6 @@
   "relleno": ["de", "del", "el", "la", "los", "las", "un", "una", "en", "al", "a", "por", "para", "con", "y",
               "pague", "gaste", "compre", "pesos", "ars"],
   "multiplicadores": {"mil": 1000, "k": 1000},
-  "a_la_ia": []
+  "a_la_ia": [],
+  "monto_minimo_atajo": 0
 }

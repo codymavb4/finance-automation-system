@@ -13,7 +13,9 @@ DICCIONARIO_MODO:
   - "sombra" (por defecto): todo va a la IA; el diccionario aprende y cuenta si hubiera acertado.
   - "activo": los textos con concepto activo se resuelven sin IA (el monto sale siempre del texto).
 
-Dólares, CEDEARs, cripto, metas y textos con más de un número van siempre a la IA.
+Dólares, CEDEARs, cripto, metas y textos con más de un número van siempre a la IA. También los
+montos menores a monto_minimo_atajo: ahí la IA puede elegir una categoría por el monto (Gastos
+Hormiga) y la palabra sola no alcanza.
 Las palabras de relleno y los multiplicadores de jerga son privados: JERGA_JSON o
 private/jerga.json; en el repo hay un ejemplo genérico (prompts/jerga.example.json).
 Sin Streamlit: lo usan la app y el bot.
@@ -54,7 +56,9 @@ def config_jerga() -> Dict[str, Any]:
     data = json.loads(raw)
     return {"relleno": set(data.get("relleno", [])),
             "multiplicadores": {k: float(v) for k, v in data.get("multiplicadores", {}).items()},
-            "a_la_ia": set(data.get("a_la_ia", []))}
+            "a_la_ia": set(data.get("a_la_ia", [])),
+            "monto_minimo_atajo": float(data.get("monto_minimo_atajo", 0) or 0),
+            "categorias_por_monto": set(data.get("categorias_por_monto", []))}
 
 
 def modo_diccionario(valor: Optional[str] = None) -> str:
@@ -120,6 +124,8 @@ def analizar(texto: str, config: Optional[Dict[str, Any]] = None) -> Optional[At
         i += 1
     if not monto or monto <= 0 or not palabras or len(palabras) > MAX_PALABRAS:
         return None
+    if monto < config.get("monto_minimo_atajo", 0):
+        return None                              # monto chico: la categoría puede depender del monto
     concepto = " ".join(palabras)
     return Atajo(concepto, round(monto, 2)) if len(concepto) <= 40 else None
 

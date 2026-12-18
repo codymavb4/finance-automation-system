@@ -1,4 +1,5 @@
 """Paso 6: diccionario de jerga que aprende. Sin red ni IA real; jerga de ejemplo, no la privada."""
+import json
 import os
 import sys
 from collections import Counter
@@ -20,6 +21,15 @@ CONF = {"relleno": {"de", "el", "la", "en", "pague", "pesos"}, "multiplicadores"
         "a_la_ia": {"fiado"}}
 CATS = {"Supermercado", "Varios"}
 NOW = datetime(2026, 12, 18, 21, 0, tzinfo=TZ)
+
+
+@pytest.fixture(autouse=True)
+def jerga_de_prueba(monkeypatch):
+    """Los tests nunca dependen de private/jerga.json: usan una jerga de ejemplo propia."""
+    monkeypatch.setenv("JERGA_JSON", json.dumps({"relleno": sorted(CONF["relleno"]), "multiplicadores": {"mil": 1000, "k": 1000}}))
+    jerga.config_jerga.cache_clear()
+    yield
+    jerga.config_jerga.cache_clear()
 
 
 # ---------- Atajo: qué textos toma ----------
@@ -271,3 +281,28 @@ def test_cifras_del_panel():
     assert (c["7d"]["aciertos"], c["7d"]["fallos"], c["7d"]["acierto_pct"], c["7d"]["comparados_pct"]) == (3, 1, 0.75, 0.4)
     assert (c["total"]["resueltos_sin_ia"], c["total"]["llamadas_evitadas"], c["total"]["resueltos_pct"]) == (5, 2, 0.25)
     assert jerga.cifras_panel({})["7d"]["acierto_pct"] is None            # sin datos: "—", no 0 %
+
+
+# ---------- Monto mínimo del atajo ----------
+def test_debajo_del_monto_minimo_va_siempre_a_la_ia():
+    conf = {**CONF, "monto_minimo_atajo": 5000.0}
+    assert analizar("birra 1500", conf) is None and analizar("birra 4.999", conf) is None
+    assert analizar("birra 5000", conf) == Atajo("birra", 5000) and analizar("birra 5 mil", conf) == Atajo("birra", 5000)
+    assert analizar("birra 1500", CONF) == Atajo("birra", 1500)         # sin mínimo (ejemplo genérico): como antes
+
+
+def test_monto_chico_no_aprende_ni_compara(monkeypatch):
+    monkeypatch.setenv("JERGA_JSON", json.dumps({"relleno": [], "multiplicadores": {}, "monto_minimo_atajo": 5000}))
+    jerga.config_jerga.cache_clear()
+    try:
+        repo = RepoMem()
+        for minuto, monto in ((1, 6000), (2, 7000)):
+            cargar(repo, f"birra {monto}", [{**BIRRA, "amount": monto}], "sombra", now=NOW.replace(minute=minuto))
+        _, llamadas = cargar(repo, "birra 1500", [{**BIRRA, "amount": 1500, "categoria": "Supermercado"}], "sombra")
+        assert len(llamadas) == 1
+        assert repo.filas[(7, "birra")]["estado"] == "activa"            # el monto chico no la contradice
+        assert repo.diaria["sombra"]["sombra_fallos"] == 0 and repo.diaria["sombra"]["sombra_aciertos"] == 0
+        _, llamadas = cargar(repo, "birra 1500", [{**BIRRA, "amount": 1500}], "activo")
+        assert len(llamadas) == 1                                         # en activo tampoco usa el atajo
+    finally:
+        jerga.config_jerga.cache_clear()
