@@ -18,6 +18,7 @@ from src.services.secrets_helper import is_admin, get_setting
 from src.data import obtener_repositorio
 from src.data.base import meta_como_filas
 from src.logic.carga import cargar_texto, mensaje_carga
+from src.logic.formato import escapar_markdown, pesos
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
@@ -61,6 +62,16 @@ st.markdown("""
         .et-logo { height: 36px; margin-right: 10px; border-radius: 8px; }
         .et-titulo { font-size: 1.6rem !important; padding: 0 !important; }
         .et-subtitulo { font-size: 0.8rem; }
+        /* Métricas de 2 en 2, más compactas */
+        .st-key-metricas [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; gap: 0.5rem !important; }
+        .st-key-metricas [data-testid="stColumn"] {
+            flex: 1 1 calc(50% - 0.25rem) !important;
+            min-width: calc(50% - 0.25rem) !important;
+            width: calc(50% - 0.25rem) !important;
+        }
+        .st-key-metricas div[data-testid="stMetric"] { padding: 10px 12px !important; }
+        .st-key-metricas [data-testid="stMetricValue"] { font-size: 1.3rem !important; }
+        .st-key-metricas [data-testid="stMetricLabel"] p { font-size: 0.8rem !important; }
     }
 </style>
 """, unsafe_allow_html=True)
@@ -470,11 +481,12 @@ def main():
 
     # --- DASHBOARD METRICS ---
     metrics = analytics.calculate_basic_metrics()
-    col1, col2, col3, col4 = st.columns(4)
-    col1.metric("Ingresos", f"${metrics['ingresos']:,.0f}")
-    col2.metric("Gastos", f"${metrics['gastos']:,.0f}", delta_color="inverse")
-    col3.metric("Ahorro", f"${metrics['ahorro']:,.0f}")
-    col4.metric("Balance Líquido", f"${metrics['balance']:,.0f}")
+    with st.container(key="metricas"):  # la clave le da la clase CSS .st-key-metricas (2x2 en el celular)
+        col1, col2, col3, col4 = st.columns(4)
+        col1.metric("Ingresos", pesos(metrics['ingresos']))
+        col2.metric("Gastos", pesos(metrics['gastos']), delta_color="inverse")
+        col3.metric("Ahorro", pesos(metrics['ahorro']))
+        col4.metric("Balance Líquido", pesos(metrics['balance']))
 
     st.markdown("---")
 
@@ -506,10 +518,10 @@ def main():
         if progreso >= 1.0 and target > 1:
             st.markdown(f"""
             <div style="background-color: #d1e7dd; color: #0f5132; padding: 10px; border-radius: 5px; border: 1px solid #badbcc;">
-                <h4 style="margin:0;">🎯 META: {nombre_meta} | ${capital_actual:,.0f} / ${target:,.0f} | Progreso: {progreso*100:.1f}%</h4>
+                <h4 style="margin:0;">🎯 META: {nombre_meta} | {escapar_markdown(pesos(capital_actual))} / {escapar_markdown(pesos(target))} | Progreso: {progreso*100:.1f}%</h4>
             </div>
             <div style="background-color: #198754; color: white; padding: 10px; border-radius: 5px; margin-top: 5px; text-align: center; font-weight: bold;">
-                🎉 ¡OBJETIVO LOGRADO! Superávit: ${meta_data['superavit']:,.0f}
+                🎉 ¡OBJETIVO LOGRADO! Superávit: {escapar_markdown(pesos(meta_data['superavit']))}
             </div>
             """, unsafe_allow_html=True)
             
@@ -517,14 +529,14 @@ def main():
             st.info("🎯 **Meta no configurada.** Cargala arriba empezando con META (ej: META: Viaje, 2000000).")
             
         else:
-            st.markdown(rf"🎯 Meta: {nombre_meta} | \${capital_actual:,.0f} / <span style='background-color:rgba(0, 200, 83, 0.2); color:#00c853; padding:2px 6px; border-radius:4px;'>\${target:,.0f}</span>", unsafe_allow_html=True)
+            st.markdown(f"🎯 Meta: {escapar_markdown(nombre_meta)} | {escapar_markdown(pesos(capital_actual))} / <span style='background-color:rgba(0, 200, 83, 0.2); color:#00c853; padding:2px 6px; border-radius:4px;'>{escapar_markdown(pesos(target))}</span>", unsafe_allow_html=True)
             st.progress(progreso)
             
             m1, m2, m3 = st.columns(3)
-            m1.caption(f"💰 **Faltan:** ${meta_data['monto_faltante']:,.0f}")
+            m1.caption(f"💰 **Faltan:** {escapar_markdown(pesos(meta_data['monto_faltante']))}")
             dias = meta_data['dias_restantes']
             m2.caption(f"📅 **Días Restantes:** {dias}" if dias >= 0 else f"⌛ **Meta vencida** hace {-dias} días")
-            m3.caption(f"📉 **Ahorro/Mes:** ${meta_data['ahorro_mensual_necesario']:,.0f}")
+            m3.caption(f"📉 **Ahorro/Mes:** {escapar_markdown(pesos(meta_data['ahorro_mensual_necesario']))}")
 
     st.markdown("---")
 
