@@ -306,3 +306,9 @@ def test_monto_chico_no_aprende_ni_compara(monkeypatch):
         assert len(llamadas) == 1                                         # en activo tampoco usa el atajo
     finally:
         jerga.config_jerga.cache_clear()
+
+
+def test_hora_de_lectura_del_panel_en_argentina():
+    from datetime import timezone
+    from src.ui.admin_panel import hora_de_lectura
+    assert hora_de_lectura(datetime(2026, 12, 18, 20, 35, tzinfo=timezone.utc)) == "17:35"

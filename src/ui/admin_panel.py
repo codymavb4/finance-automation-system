@@ -73,6 +73,12 @@ def render_diccionario():
         st.error(f"No se pudo leer el diccionario: {type(e).__name__}")
         return
 
+    # Streamlit no refresca solo: si las cargas se hacen en otra pestaña, esta pantalla queda vieja
+    col_hora, col_boton = st.columns([3, 1])
+    col_hora.caption(f"Datos leídos a las {hora_de_lectura()}")
+    if col_boton.button("🔄 Actualizar", key="jerga_actualizar", width="stretch"):
+        st.rerun()
+
     def pct(valor):
         return "—" if valor is None else porcentaje(valor, 1)
 
@@ -137,6 +143,13 @@ def render_diccionario():
             repo.resolver_jerga(e["id"], categoria, tipo)
         st.success("Listo.")
         st.rerun()
+
+
+def hora_de_lectura(ahora=None) -> str:
+    """"17:35", en hora de Argentina."""
+    from datetime import datetime
+    import pytz
+    return (ahora or datetime.now(pytz.utc)).astimezone(pytz.timezone("America/Argentina/Buenos_Aires")).strftime("%H:%M")
 
 
 def _alcance(entrada) -> str:
