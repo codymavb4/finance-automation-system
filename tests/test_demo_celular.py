@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from src.data.base import Meta  # noqa: E402
 from src.logic.carga import ResultadoCarga, linea_movimiento, mensaje_carga  # noqa: E402
-from src.logic.formato import escapar_markdown, pesos  # noqa: E402
+from src.logic.formato import cantidad, escapar_markdown, pesos, porcentaje  # noqa: E402
 
 
 NB = "\u00a0"
@@ -83,3 +83,21 @@ def test_historial_mas_nuevo_primero_y_en_el_mismo_dia_el_ultimo_cargado():
              mov("hoy mediodía", "2026-12-18", "2026-12-18 12:00:00")]
     orden = FinancialAnalytics(datos).get_recent_transactions(10)["Descripción"].tolist()
     assert orden == ["recién cargado", "hoy mediodía", "hoy temprano", "viejo"]
+
+
+# ---------- Tablas y Patrimonio ----------
+def test_vacios_se_muestran_con_raya():
+    assert plano(pesos(float("nan"))) == "$ —"
+    assert plano(pesos(None)) == "$ —"
+    assert porcentaje(None) == "—"
+    assert cantidad(float("nan")) == "—"
+
+
+@pytest.mark.parametrize("valor, esperado", [(0.1234, "12,34 %"), (-0.05, "−5,00 %"), (0, "0,00 %"), (12.5, "1.250,00 %")])
+def test_porcentaje_estilo_argentino(valor, esperado):
+    assert plano(porcentaje(valor)) == esperado
+
+
+@pytest.mark.parametrize("valor, esperado", [(100, "100"), (0.0125, "0,0125"), (1500, "1.500"), (2.5, "2,5"), (-3, "−3")])
+def test_cantidad_sin_ceros_de_mas(valor, esperado):
+    assert cantidad(valor) == esperado

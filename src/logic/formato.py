@@ -1,17 +1,49 @@
 """Formato de números para mostrar en la app (estilo argentino: $ 1.500.000,50).
 Entre "$" y el número va un espacio que no se parte (NBSP)."""
+import math
 from typing import Any, Optional
+
+
+def _a_numero(valor: Any) -> Optional[float]:
+    """float, o None si no es un número (None, NaN, texto)."""
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(numero) else numero
+
+
+def _separadores(texto: str) -> str:
+    """1,500,000.50 -> 1.500.000,50"""
+    return texto.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 def pesos(valor: Any, decimales: int = 0) -> str:
     """1500000 -> "$ 1.500.000"; -15000 -> "−$ 15.000"."""
-    try:
-        numero = float(valor)
-    except (TypeError, ValueError):
+    numero = _a_numero(valor)
+    if numero is None:
         return "$\u00a0—"
-    texto = f"{abs(numero):,.{decimales}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    texto = _separadores(f"{abs(numero):,.{decimales}f}")
     menos = "−\u2060" if numero < 0 else ""  # unidor de palabras: el "−" no se separa del "$"
     return f"{menos}$\u00a0{texto}"  # espacio que no se parte: "$" y el número nunca quedan en líneas distintas
+
+
+def porcentaje(valor: Any, decimales: int = 2) -> str:
+    """0.1234 -> "12,34 %"; vacío -> "—"."""
+    numero = _a_numero(valor)
+    if numero is None:
+        return "—"
+    signo = "−" if numero < 0 else ""
+    return f"{signo}{_separadores(f'{abs(numero) * 100:,.{decimales}f}')}\u00a0%"
+
+
+def cantidad(valor: Any) -> str:
+    """Unidades de un activo, sin ceros de más: 100 -> "100"; 0.0125 -> "0,0125"; 1500 -> "1.500"."""
+    numero = _a_numero(valor)
+    if numero is None:
+        return "—"
+    texto = _separadores(f"{numero:,.8f}").rstrip("0").rstrip(",")
+    return texto.replace("-", "−")
 
 
 def escapar_markdown(texto: Optional[str]) -> str:

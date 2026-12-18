@@ -18,7 +18,7 @@ from src.services.secrets_helper import is_admin, get_setting
 from src.data import obtener_repositorio
 from src.data.base import meta_como_filas
 from src.logic.carga import cargar_texto, mensaje_carga
-from src.logic.formato import escapar_markdown, pesos
+from src.logic.formato import cantidad, escapar_markdown, pesos, porcentaje
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
@@ -582,33 +582,28 @@ def main():
         c_tbl1, c_tbl2 = st.columns([1, 2])
         with c_tbl1:
             st.subheader("Top Gastos")
-            top_exp = analytics.get_top_expenses()
-            st.dataframe(top_exp, width="stretch", hide_index=True, column_config={"Monto": st.column_config.NumberColumn(format="$%.0f")})
+            top_exp = analytics.get_top_expenses().copy()
+            if "Monto" in top_exp.columns:
+                top_exp["Monto"] = top_exp["Monto"].map(pesos)
+            st.dataframe(top_exp, width="stretch", hide_index=True)
 
             st.subheader("Resumen Fiscal (AFIP)")
             fiscal = analytics.get_fiscal_summary()
             st.dataframe(
                 pd.DataFrame([
-                    {"Concepto": "Total Facturado", "Monto": fiscal['total_facturado']},
-                    {"Concepto": "Impuestos Pagados", "Monto": fiscal['impuestos_pagados']}
+                    {"Concepto": "Total Facturado", "Monto": pesos(fiscal['total_facturado'], 2)},
+                    {"Concepto": "Impuestos Pagados", "Monto": pesos(fiscal['impuestos_pagados'], 2)}
                 ]),
-                width="stretch", hide_index=True, column_config={"Monto": st.column_config.NumberColumn(format="$%.2f")}
+                width="stretch", hide_index=True
             )
 
         with c_tbl2:
             st.subheader("Evolución Mensual Numérica")
-            evo_table = analytics.get_monthly_evolution_table()
-            st.dataframe(
-                evo_table, 
-                width="stretch", 
-                hide_index=True,
-                column_config={
-                    "Ingresos": st.column_config.NumberColumn(format="$%.0f"),
-                    "Gastos": st.column_config.NumberColumn(format="$%.0f"),
-                    "Ahorro": st.column_config.NumberColumn(format="$%.0f"),
-                    "Balance": st.column_config.NumberColumn(format="$%.0f"),
-                }
-            )
+            evo_table = analytics.get_monthly_evolution_table().copy()
+            for col in ("Ingresos", "Gastos", "Ahorro", "Balance"):
+                if col in evo_table.columns:
+                    evo_table[col] = evo_table[col].map(pesos)
+            st.dataframe(evo_table, width="stretch", hide_index=True)
 
     with tab3:
         st.subheader("Historial")
@@ -658,12 +653,12 @@ def main():
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <div style="text-align: center; flex: 1;">
                             <span style="font-size: 0.75rem; color: #aaa; letter-spacing: 1px;">COMPRA</span><br>
-                            <span style="font-size: 1.2rem; color: #00cc96; font-weight: 600;">${buy:,.0f}</span>
+                            <span style="font-size: 1.2rem; color: #00cc96; font-weight: 600;">{pesos(buy)}</span>
                         </div>
                         <div style="border-left: 1px solid #444; height: 35px; margin: 0 5px;"></div>
                         <div style="text-align: center; flex: 1;">
                             <span style="font-size: 0.75rem; color: #aaa; letter-spacing: 1px;">VENTA</span><br>
-                            <span style="font-size: 1.2rem; color: #ef553b; font-weight: 600;">${sell:,.0f}</span>
+                            <span style="font-size: 1.2rem; color: #ef553b; font-weight: 600;">{pesos(sell)}</span>
                         </div>
                     </div>
                 </div>
@@ -691,19 +686,20 @@ def main():
 
             # 3. Mostrar Métricas Totales
             col_w1, col_w2, col_w3 = st.columns(3)
-            col_w1.metric("Capital Invertido", f"${total_invested:,.0f}")
+            col_w1.metric("Capital Invertido", pesos(total_invested))
 
             start_delta = total_current_val - total_invested
             col_w2.metric(
-                "Valor de Mercado (Real)", f"${total_current_val:,.0f}",
-                delta=f"{start_delta:,.2f}", delta_color="normal",
+                "Valor de Mercado (Real)", pesos(total_current_val),
+                # Streamlit decide el color por el "-" inicial: va un guion común, no el signo "−"
+                delta=("-" if start_delta < 0 else "") + pesos(abs(start_delta)), delta_color="normal",
                 help=(f"{len(al_costo)} activo(s) sin cotización suman a su costo." if al_costo else None),
             )
 
             # Valor de los dólares al tipo de cambio oficial
             rate_oficial = dolar_srv.get_official_sell()
             val_oficial = patrimonio.dolares_en_mano(tenencias) * rate_oficial
-            col_w3.metric("Valor Oficial (ARS)", f"${val_oficial:,.0f}", help=f"Cotización Oficial Venta: ${rate_oficial:,.2f}")
+            col_w3.metric("Valor Oficial (ARS)", pesos(val_oficial), help=f"Cotización Oficial Venta: {escapar_markdown(pesos(rate_oficial, 2))}")
 
             if al_costo:
                 st.caption("ℹ️ Los activos sin cotización se muestran a lo que pagaste, sin ganancia ni pérdida: "
@@ -723,35 +719,17 @@ def main():
                 "Fuente / Nota": v.fuente or v.nota,
             } for v in valuaciones])
 
-            # Helper for currency formatting with negative sign before symbol
-            def fmt_currency(x):
-                if x is None or pd.isna(x):
-                    return "—"
-                s = f"${abs(x):,.0f}"
-                return f"-{s}" if x < 0 else s
-
-            # Helper for tenencia (no trailing zeros)
-            def fmt_quantity(x):
-                return "—" if x is None or pd.isna(x) else f"{x:g}"
-
+            # Montos al estilo argentino ($ 1.500.000); lo que no tiene valor, con raya o "sin cotización"
             def fmt_precio(x):
-                return "sin cotización" if x is None or pd.isna(x) else f"${x:,.2f}"
+                return "sin cotización" if x is None or pd.isna(x) else pesos(x, 2)
 
-            def fmt_pct(x):
-                return "—" if x is None or pd.isna(x) else f"{x:.2%}"
+            df_portfolio["Tenencia"] = df_portfolio["Tenencia"].map(cantidad)
+            df_portfolio["Precio Mercado"] = df_portfolio["Precio Mercado"].map(fmt_precio)
+            for col in ("Valor Actual", "Costo Orig.", "Rendimiento ($)"):
+                df_portfolio[col] = df_portfolio[col].map(pesos)
+            df_portfolio["Rendimiento (%)"] = df_portfolio["Rendimiento (%)"].map(porcentaje)
 
-            st.dataframe(
-                df_portfolio.style.format({
-                    "Tenencia": fmt_quantity,
-                    "Precio Mercado": fmt_precio,
-                    "Valor Actual": "${:,.0f}",
-                    "Costo Orig.": "${:,.0f}",
-                    "Rendimiento ($)": fmt_currency,
-                    "Rendimiento (%)": fmt_pct,
-                }),
-                width="stretch",
-                hide_index=True
-            )
+            st.dataframe(df_portfolio, width="stretch", hide_index=True)
 
     st.markdown(render_footer(), unsafe_allow_html=True)
 
