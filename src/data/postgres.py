@@ -233,6 +233,115 @@ class RepositorioPostgres(RepositorioDatos):
                 "values (%(proveedor)s, %(modelo)s, %(modo)s, %(tarea)s, %(intento)s, %(duracion_ms)s, %(ok)s, "
                 "%(json_valido)s, %(error)s, %(conexion_ms)s, %(respuesta_ms)s)", valores)
 
+    # ---------- Diccionario de jerga (Paso 6) ----------
+    CAMPOS_JERGA = ("categoria", "tipo", "descripcion", "estado", "observaciones", "ultima_carga", "conflicto")
+    CONTADORES_JERGA = ("movimientos", "resueltos_sin_ia", "llamadas_evitadas", "sombra_aciertos", "sombra_fallos")
+
+    def buscar_jerga(self, usuario_id: int, conceptos: List[str]) -> Dict[str, Dict[str, Any]]:
+        if not conceptos:
+            return {}
+        with self._tx() as cur:
+            cur.execute("select id, usuario_id, concepto, categoria, tipo, descripcion, estado from jerga "
+                        "where concepto = any(%s) and (usuario_id = %s or usuario_id is null)",
+                        (list(conceptos), usuario_id))
+            filas = cur.fetchall()
+        from src.logic.jerga import elegir_entradas
+        return elegir_entradas(filas, conceptos)
+
+    def aprender_jerga(self, usuario_id: int, observaciones: List[Any], carga: str) -> None:
+        from src.logic.jerga import siguiente_estado
+        with self._tx() as cur:
+            for obs in observaciones:
+                cur.execute("select id, " + ", ".join(self.CAMPOS_JERGA) + " from jerga "
+                            "where usuario_id = %s and concepto = %s for update", (usuario_id, obs.concepto))
+                actual = cur.fetchone()
+                nuevo = siguiente_estado(actual, obs, carga)
+                if nuevo is None:
+                    continue
+                if actual is None:
+                    cur.execute("insert into jerga (usuario_id, concepto, " + ", ".join(self.CAMPOS_JERGA) + ") "
+                                "values (%s, %s, " + ", ".join(["%s"] * len(self.CAMPOS_JERGA)) + ") "
+                                "on conflict (usuario_id, concepto) do nothing",
+                                (usuario_id, obs.concepto, *[nuevo[c] for c in self.CAMPOS_JERGA]))
+                else:
+                    cur.execute("update jerga set " + ", ".join(f"{c} = %s" for c in self.CAMPOS_JERGA) +
+                                ", actualizada_en = now() where id = %s",
+                                (*[nuevo[c] for c in self.CAMPOS_JERGA], actual["id"]))
+
+    def usar_jerga(self, ids: List[int]) -> None:
+        if ids:
+            with self._tx() as cur:
+                cur.executemany("update jerga set usos = usos + 1, ultimo_uso = now() where id = %s",
+                                [(i,) for i in ids])
+
+    def contar_jerga(self, fecha: Any, modo: str, contadores: Dict[str, int]) -> None:
+        cols = self.CONTADORES_JERGA
+        with self._tx() as cur:
+            cur.execute("insert into jerga_diaria (fecha, modo, " + ", ".join(cols) + ") values (%s, %s, " +
+                        ", ".join(["%s"] * len(cols)) + ") on conflict (fecha, modo) do update set " +
+                        ", ".join(f"{c} = jerga_diaria.{c} + excluded.{c}" for c in cols),
+                        (fecha, modo, *[int(contadores.get(c, 0)) for c in cols]))
+
+    def listar_jerga(self) -> List[Dict[str, Any]]:
+        with self._tx() as cur:
+            cur.execute("select j.id, j.usuario_id, coalesce(u.nombre, '') as usuario, j.concepto, j.categoria, j.tipo, "
+                        "j.descripcion, j.estado, j.observaciones, j.conflicto, j.usos, j.ultimo_uso "
+                        "from jerga j left join usuarios u on u.id = j.usuario_id "
+                        "order by case j.estado when 'en_conflicto' then 0 when 'activa' then 1 "
+                        "when 'candidata' then 2 else 3 end, j.usos desc, j.concepto")
+            return [dict(f) for f in cur.fetchall()]
+
+    def resumen_jerga(self) -> Dict[str, Dict[str, int]]:
+        cols = self.CONTADORES_JERGA
+        sumas = ", ".join([f"coalesce(sum({c}) filter (where fecha >= current_date - 6), 0) as {c}_7d, "
+                           f"coalesce(sum({c}), 0) as {c}_total" for c in cols])
+        with self._tx() as cur:
+            cur.execute(f"select modo, {sumas} from jerga_diaria group by modo")
+            return {f["modo"]: {k: int(v) for k, v in f.items() if k != "modo"} for f in cur.fetchall()}
+
+    _CANDIDATAS_COMPARTIR = (
+        "select j.concepto, j.categoria, j.tipo, min(j.descripcion) as descripcion, "
+        "count(distinct j.usuario_id) as usuarios from jerga j "
+        "where j.usuario_id is not null and j.estado = 'activa' "
+        "and not exists (select 1 from jerga c where c.usuario_id is null and c.concepto = j.concepto) "
+        "group by j.concepto, j.categoria, j.tipo having count(distinct j.usuario_id) >= %s")
+
+    def jerga_para_compartir(self) -> List[Dict[str, Any]]:
+        from src.logic.jerga import USUARIOS_PARA_COMPARTIR
+        with self._tx() as cur:
+            cur.execute(self._CANDIDATAS_COMPARTIR + " order by usuarios desc, j.concepto", (USUARIOS_PARA_COMPARTIR,))
+            return [dict(f) for f in cur.fetchall()]
+
+    def compartir_jerga(self, concepto: str, categoria: str, tipo: str) -> bool:
+        """Crea la compartida solo si sigue cumpliendo el mínimo de usuarios (se vuelve a comprobar acá)."""
+        from src.logic.jerga import USUARIOS_PARA_COMPARTIR
+        with self._tx() as cur:
+            cur.execute("select * from (" + self._CANDIDATAS_COMPARTIR + ") c "
+                        "where concepto = %s and categoria = %s and tipo = %s",
+                        (USUARIOS_PARA_COMPARTIR, concepto, categoria, tipo))
+            c = cur.fetchone()
+            if not c:
+                return False
+            cur.execute("insert into jerga (usuario_id, concepto, categoria, tipo, descripcion, estado, observaciones) "
+                        "values (null, %s, %s, %s, %s, 'activa', %s) on conflict (usuario_id, concepto) do nothing",
+                        (concepto, categoria, tipo, c["descripcion"], c["usuarios"]))
+            return cur.rowcount == 1
+
+    def borrar_jerga(self, entrada_id: int) -> None:
+        with self._tx() as cur:
+            cur.execute("delete from jerga where id = %s", (entrada_id,))
+
+    def bloquear_jerga(self, entrada_id: int) -> None:
+        with self._tx() as cur:
+            cur.execute("update jerga set estado = 'bloqueada', actualizada_en = now() where id = %s", (entrada_id,))
+
+    def resolver_jerga(self, entrada_id: int, categoria: str, tipo: str) -> None:
+        """El admin decide un conflicto: la entrada queda activa con esa categoría y tipo."""
+        with self._tx() as cur:
+            cur.execute("update jerga set categoria = %s, tipo = %s, estado = 'activa', conflicto = null, "
+                        "observaciones = greatest(observaciones, 2), actualizada_en = now() where id = %s",
+                        (categoria, tipo, entrada_id))
+
     # ---------- Precios (Paso 7) ----------
     def guardar_precios(self, cotizaciones: List[Any]) -> None:
         if not cotizaciones:

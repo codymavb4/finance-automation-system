@@ -228,3 +228,49 @@ def test_ultimo_precio_conocido(repo):
     filas = repo.ultimos_precios([("CEDEAR", "ZZTEST"), ("Crypto", "ZZBTC")], hoy - timedelta(days=3))
     assert [(f["simbolo"], float(f["precio"]), f["fuente"]) for f in filas] == [("ZZTEST", 29520.0, "data912")]
     assert filas[0]["cotizado_en"] == hoy
+
+
+@db
+def test_diccionario_de_jerga(repo):
+    """Paso 6: aprende por usuario, activa con 2 cargas, compartida con 3 usuarios, contadores y acciones del admin."""
+    from datetime import date
+    from src.logic.jerga import Observacion
+    ids = []
+    for letra in "abcd":
+        repo.agregar_cliente(f"prueba-{letra}@test.com", letra.upper())
+        ids.append(repo.buscar_cliente_activo(f"prueba-{letra}@test.com").id)
+    obs = Observacion("zzbirra", "Varios", "Gasto", "Birra")
+    for uid in ids[:3]:
+        repo.aprender_jerga(uid, [obs], "carga1")
+        assert repo.buscar_jerga(uid, ["zzbirra"]) == {}                     # candidata: no se usa
+        repo.aprender_jerga(uid, [obs], "carga1")                            # misma carga: no cuenta
+        repo.aprender_jerga(uid, [obs], "carga2")
+    entrada = repo.buscar_jerga(ids[0], ["zzbirra"])["zzbirra"]
+    assert (entrada["usuario_id"], entrada["estado"], entrada["categoria"]) == (ids[0], "activa", "Varios")
+    assert repo.buscar_jerga(ids[3], ["zzbirra"]) == {}                      # otro usuario no la ve
+
+    candidatas = [c for c in repo.jerga_para_compartir() if c["concepto"] == "zzbirra"]
+    assert [(c["categoria"], c["usuarios"]) for c in candidatas] == [("Varios", 3)]
+    assert repo.compartir_jerga("zzbirra", "Varios", "Gasto") is True
+    assert repo.compartir_jerga("zzbirra", "Varios", "Gasto") is False      # ya existe
+    assert repo.buscar_jerga(ids[3], ["zzbirra"])["zzbirra"]["usuario_id"] is None
+
+    repo.aprender_jerga(ids[0], [Observacion("zzbirra", "Supermercado", "Gasto", "Birra")], "carga3")
+    assert repo.buscar_jerga(ids[0], ["zzbirra"]) == {}                      # en conflicto: ni la compartida
+    mia = next(e for e in repo.listar_jerga() if e["concepto"] == "zzbirra" and e["usuario_id"] == ids[0])
+    assert (mia["estado"], mia["conflicto"], mia["usuario"]) == ("en_conflicto", "Supermercado · Gasto", "A")
+    repo.resolver_jerga(mia["id"], "Supermercado", "Gasto")
+    assert repo.buscar_jerga(ids[0], ["zzbirra"])["zzbirra"]["categoria"] == "Supermercado"
+    repo.usar_jerga([mia["id"], mia["id"]])
+    repo.bloquear_jerga(mia["id"])
+    mia = next(e for e in repo.listar_jerga() if e["id"] == mia["id"])
+    assert (mia["estado"], mia["usos"]) == ("bloqueada", 2) and mia["ultimo_uso"] is not None
+    repo.borrar_jerga(mia["id"])
+    assert all(e["id"] != mia["id"] for e in repo.listar_jerga())
+
+    antes = repo.resumen_jerga().get("sombra", {}).get("sombra_aciertos_total", 0)
+    hoy = date.today()
+    repo.contar_jerga(hoy, "sombra", {"movimientos": 2, "sombra_aciertos": 1})
+    repo.contar_jerga(hoy, "sombra", {"movimientos": 1, "sombra_aciertos": 1, "sombra_fallos": 1})
+    r = repo.resumen_jerga()["sombra"]
+    assert r["sombra_aciertos_total"] - antes == 2 and r["sombra_fallos_7d"] >= 1
