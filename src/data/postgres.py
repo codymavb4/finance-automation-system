@@ -233,6 +233,29 @@ class RepositorioPostgres(RepositorioDatos):
                 "values (%(proveedor)s, %(modelo)s, %(modo)s, %(tarea)s, %(intento)s, %(duracion_ms)s, %(ok)s, "
                 "%(json_valido)s, %(error)s, %(conexion_ms)s, %(respuesta_ms)s)", valores)
 
+    # ---------- Precios (Paso 7) ----------
+    def guardar_precios(self, cotizaciones: List[Any]) -> None:
+        if not cotizaciones:
+            return
+        with self._tx() as cur:
+            cur.executemany(
+                "insert into precios (clase, simbolo, precio, fuente, punta, cotizado_en) "
+                "values (%s, %s, %s, %s, %s, %s) "
+                "on conflict (clase, simbolo) do update set precio = excluded.precio, fuente = excluded.fuente, "
+                "punta = excluded.punta, cotizado_en = excluded.cotizado_en, guardado_en = now() "
+                "where precios.cotizado_en <= excluded.cotizado_en",  # nunca pisa un precio más nuevo
+                [(c.clase, c.simbolo, c.precio, c.fuente, c.punta, c.hora) for c in cotizaciones])
+
+    def ultimos_precios(self, claves: List[Any], desde: Any) -> List[Dict[str, Any]]:
+        if not claves:
+            return []
+        with self._tx() as cur:
+            cur.execute(
+                "select clase, simbolo, precio, fuente, punta, cotizado_en from precios "
+                "where (clase, simbolo) in (select * from unnest(%s::text[], %s::text[])) and cotizado_en >= %s",
+                ([c for c, _ in claves], [s for _, s in claves], desde))
+            return [dict(f) for f in cur.fetchall()]
+
     def resumen_llamadas_ia(self) -> List[Dict[str, Any]]:
         with self._tx() as cur:
             cur.execute("""

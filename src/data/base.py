@@ -148,3 +148,11 @@ class RepositorioDatos(ABC):
     def resumen_llamadas_ia(self) -> List[Dict[str, Any]]:
         """Por modelo: llamadas, errores, JSON inválido y tiempo mediano, últimas 24 h y 7 días anteriores."""
         return []
+
+    # ---------- Precios (Paso 7): último precio conocido por símbolo, compartido ----------
+    def guardar_precios(self, cotizaciones: List[Any]) -> None:
+        """Guarda el último precio de cada (clase, símbolo). Sin base de precios (Sheets): no hace nada."""
+
+    def ultimos_precios(self, claves: List[Any], desde: Any) -> List[Dict[str, Any]]:
+        """Últimos precios guardados de esas (clase, símbolo), cotizados desde `desde`."""
+        return []

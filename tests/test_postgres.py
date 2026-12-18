@@ -214,3 +214,17 @@ def test_medicion_guarda_conexion_y_respuesta_por_separado(repo):
                     "where modelo = 'm-fases' order by duracion_ms")
         filas = [tuple(f.values()) if isinstance(f, dict) else tuple(f) for f in cur.fetchall()]
     assert filas == [(4600, 1200, 3400), (12000, None, None)]
+
+
+@db
+def test_ultimo_precio_conocido(repo):
+    """Paso 7: una fila por símbolo, no se pisa con un precio más viejo y se filtra por antigüedad."""
+    from datetime import datetime, timedelta, timezone
+    from src.services.precios import Cotizacion
+    hoy = datetime(2026, 12, 18, 18, 30, tzinfo=timezone.utc)
+    repo.guardar_precios([Cotizacion("CEDEAR", "ZZTEST", 29520, "data912", "compra", hoy),
+                          Cotizacion("Crypto", "ZZBTC", 78618833.5, "CriptoYa", "compra", hoy - timedelta(days=4))])
+    repo.guardar_precios([Cotizacion("CEDEAR", "ZZTEST", 1, "BYMA", "compra", hoy - timedelta(hours=1))])  # más viejo
+    filas = repo.ultimos_precios([("CEDEAR", "ZZTEST"), ("Crypto", "ZZBTC")], hoy - timedelta(days=3))
+    assert [(f["simbolo"], float(f["precio"]), f["fuente"]) for f in filas] == [("ZZTEST", 29520.0, "data912")]
+    assert filas[0]["cotizado_en"] == hoy
