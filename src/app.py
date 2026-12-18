@@ -32,7 +32,7 @@ class FinanceApp:
         # El borrador es la ENTRADA: sigue en la hoja de Google del cliente
         # (con cualquier DATA_BACKEND) hasta que exista la carga en el momento.
         borrador = self._borrador or GoogleSheetClient(conf)
-        processor = self._processor or TransactionProcessor(conf)
+        processor = self._processor or TransactionProcessor(conf, medidor=repo.registrar_llamada_ia)
 
         ws_borr, raw_rows = borrador.read_borrador()
         meta_para_guardar = None

@@ -60,10 +60,11 @@ class ErrorProcesamiento(Exception):
 
 
 class TransactionProcessor:
-    def __init__(self, config, rapido: bool = False):
+    def __init__(self, config, rapido: bool = False, medidor=None):
+        """rapido: carga en la app (el usuario espera). medidor: guarda la medición de cada llamada a la IA."""
         self.config = config
         self.tz = config.TIMEZONE
-        self.llm_parser = LLMTransactionParser(config, rapido=rapido)
+        self.llm_parser = LLMTransactionParser(config, rapido=rapido, medidor=medidor)
         self.dolar_service = DolarMarketService()
 
     # ---------- Fechas ----------
@@ -161,7 +162,7 @@ class TransactionProcessor:
         # --- 1. MOVIMIENTOS: todos o ninguno ---
         if items_for_llm:
             if not self.llm_parser.is_active():
-                raise ErrorProcesamiento("Falta GEMINI_API_KEY: no se puede procesar el borrador.")
+                raise ErrorProcesamiento("No hay ningún modelo de IA con clave configurada (GEMINI_API_KEY o los de MODELOS_IA).")
             print(f"[INFO] Procesando {len(items_for_llm)} items...")
             try:
                 ai_results = self.llm_parser.parse_batch(items_for_llm)

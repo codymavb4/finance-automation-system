@@ -185,3 +185,19 @@ def test_la_base_rechaza_simbolo_sin_activo(repo):
             cur.execute("insert into movimientos (usuario_id, cargado_en, fecha_movimiento, descripcion, "
                         "categoria, monto, simbolo, origen) values (%s, now(), current_date, 'x', 'Varios', "
                         "-1, 'AAPL', 'bot')", (a.id,))
+
+
+@db
+def test_medicion_de_la_ia_y_resumen_por_modelo(repo):
+    """Paso 4b: cada intento queda en llamadas_ia y el resumen separa últimas 24 h de los 7 días anteriores."""
+    base = dict(proveedor="prueba", modelo="m-test", modo="app", tarea="movimientos")
+    repo.registrar_llamada_ia({**base, "intento": 1, "duracion_ms": 4000, "ok": False, "json_valido": False,
+                               "error": "503"})
+    repo.registrar_llamada_ia({**base, "intento": 2, "duracion_ms": 2000, "ok": True, "json_valido": True})
+    with repo._tx() as cur:  # una llamada de hace 3 días
+        cur.execute("insert into llamadas_ia (proveedor, modelo, modo, tarea, duracion_ms, ok, creada_en) "
+                    "values ('prueba', 'm-test', 'bot', 'metas', 1000, true, now() - interval '3 days')")
+    resumen = {f["periodo"]: f for f in repo.resumen_llamadas_ia() if f["proveedor"] == "prueba"}
+    hoy, antes = resumen["ultimas_24h"], resumen["previos_7d"]
+    assert (hoy["llamadas"], hoy["errores"], hoy["json_invalido"], hoy["mediana_ms"]) == (2, 1, 1, 3000)
+    assert (antes["llamadas"], antes["errores"]) == (1, 0)

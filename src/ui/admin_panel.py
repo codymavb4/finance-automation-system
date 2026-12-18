@@ -24,6 +24,35 @@ import src.services.admin_service
 # FORZAR RECARGA: Para evitar problemas de caché en Streamlit Cloud
 importlib.reload(src.services.admin_service)
 
+def render_salud_ia():
+    """Paso 4b: cómo vienen los modelos de IA (últimas 24 h contra los 7 días anteriores)."""
+    from src.data import obtener_repositorio
+    from src.logic import salud_ia
+
+    st.header("🤖 Salud de la IA")
+    try:
+        resumen = obtener_repositorio().resumen_llamadas_ia()
+    except Exception as e:
+        st.error(f"No se pudo leer la medición de la IA: {e}")
+        return
+    if not resumen:
+        st.caption("Todavía no hay llamadas medidas (se miden con DATA_BACKEND=postgres).")
+        return
+
+    for aviso in salud_ia.avisos(resumen):
+        st.warning(f"⚠️ {aviso}")
+
+    filas = []
+    for m in salud_ia.tabla_por_modelo(resumen):
+        for periodo, etiqueta in (("ultimas_24h", "Últimas 24 h"), ("previos_7d", "7 días anteriores")):
+            f = m[periodo]
+            if f:
+                filas.append({"Modelo": m["modelo"], "Período": etiqueta, "Llamadas": f["llamadas"],
+                              "Errores": f["errores"], "JSON inválido": f["json_invalido"],
+                              "Mediana (s)": round((f["mediana_ms"] or 0) / 1000, 1)})
+    st.dataframe(pd.DataFrame(filas), width="stretch", hide_index=True)
+
+
 def render_admin_panel():
     # --- 🔒 SEGURIDAD: segunda verificación (además de la de web_app.py) ---
     if not is_admin(st.session_state.get('user_email')):
@@ -91,6 +120,9 @@ def render_admin_panel():
                     st.warning(resultado["warning"])
             else:
                 st.error(f"❌ No se pudo dar de alta: {resultado.get('error')}")
+
+    st.divider()
+    render_salud_ia()
 
     st.divider()
     st.header("🛠️ Mantenimiento del Sistema")

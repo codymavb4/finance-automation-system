@@ -131,10 +131,11 @@ def load_data(cliente):
 
 @st.cache_resource(show_spinner=False)
 def get_processor():
-    """El mismo procesador que usa el bot nocturno, en modo rápido (el usuario espera)."""
+    """El mismo procesador que usa el bot nocturno, en modo rápido (el usuario espera).
+    Cada llamada a la IA se mide en la base (tabla llamadas_ia)."""
     from src.settings import Settings
     from src.logic.processor import TransactionProcessor
-    return TransactionProcessor(Settings(), rapido=True)
+    return TransactionProcessor(Settings(), rapido=True, medidor=get_repositorio().registrar_llamada_ia)
 
 
 def render_carga(cliente):

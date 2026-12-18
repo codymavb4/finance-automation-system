@@ -16,66 +16,74 @@ class Config:
 
 
 class FakeModels:
-    def __init__(self):
+    def __init__(self, error=None):
         self.calls = []
+        self.error = error
 
     def generate_content(self, model, contents, config):
         self.calls.append({"model": model, "config": config, "contents": contents})
+        if self.error:
+            raise self.error
         return types.SimpleNamespace(text='[{"id": 0, "descripcion": "Super", "amount": 15000}]')
 
 
-def test_usa_el_cliente_nuevo_y_pide_json(monkeypatch):
-    fake = types.SimpleNamespace(models=FakeModels())
-    monkeypatch.setattr(llm_parser.genai, "Client", lambda api_key: fake)
-    monkeypatch.setattr(llm_parser.types, "GenerateContentConfig", lambda **k: k)
-    monkeypatch.setenv("GEMINI_MODEL", "gemini-test")
+def gemini_simulado(monkeypatch, settings=None, error=None):
+    """Gemini falso (sin red) y secrets controlados. Devuelve los modelos falsos para ver las llamadas."""
+    from google import genai
+    from google.genai import types as gtypes
+    import src.services.secrets_helper as sh
+    fake = FakeModels(error)
+    monkeypatch.setattr(genai, "Client", lambda api_key: types.SimpleNamespace(models=fake))
+    for nombre in ("GenerateContentConfig", "ThinkingConfig", "HttpOptions"):
+        monkeypatch.setattr(gtypes, nombre, lambda **k: k)
+    monkeypatch.setattr(sh, "get_setting", lambda k: (settings or {}).get(k, ""))
+    return fake
 
-    parser = llm_parser.LLMTransactionParser(Config())
-    out = parser.parse_batch([{"id": 0, "texto": "super 15 lucas"}])
+
+def test_usa_gemini_y_pide_json(monkeypatch):
+    fake = gemini_simulado(monkeypatch, {"GEMINI_MODEL": "gemini-test"})
+    out = llm_parser.LLMTransactionParser(Config()).parse_batch([{"id": 0, "texto": "super 15 lucas"}])
 
     assert out == [{"id": 0, "descripcion": "Super", "amount": 15000}]
-    call = fake.models.calls[0]
+    call = fake.calls[0]
     assert call["model"] == "gemini-test"
-    assert call["config"] == {"response_mime_type": "application/json", "thinking_config": None}
+    assert call["config"]["response_mime_type"] == "application/json"
     assert '"texto": "super 15 lucas"' in call["contents"]
 
 
-def test_modo_rapido_apaga_el_razonamiento_y_el_normal_no(monkeypatch):
-    """La carga en la app usa rapido=True (~5 s); el bot, el modo normal."""
-    fake = types.SimpleNamespace(models=FakeModels())
-    monkeypatch.setattr(llm_parser.genai, "Client", lambda api_key: fake)
-    monkeypatch.setattr(llm_parser.types, "GenerateContentConfig", lambda **k: k)
-    monkeypatch.setattr(llm_parser.types, "ThinkingConfig", lambda **k: k)
+def test_modo_rapido_apaga_el_razonamiento_y_espera_menos(monkeypatch):
+    """La carga en la app usa rapido=True; el bot, el modo normal (más tiempo y razonamiento)."""
+    fake = gemini_simulado(monkeypatch)
     llm_parser.LLMTransactionParser(Config(), rapido=True).parse_batch([{"id": 0, "texto": "x"}])
     llm_parser.LLMTransactionParser(Config()).parse_batch([{"id": 0, "texto": "x"}])
-    rapida, normal = fake.models.calls
+    rapida, normal = fake.calls
     assert rapida["config"]["thinking_config"] == {"thinking_budget": 0}
+    assert rapida["config"]["http_options"] == {"timeout": 12000}
     assert normal["config"]["thinking_config"] is None
+    assert normal["config"]["http_options"] == {"timeout": 300000}
 
 
-def test_sin_api_key_no_llama_a_gemini():
+def test_sin_api_key_no_llama_a_la_ia(monkeypatch):
+    fake = gemini_simulado(monkeypatch)
+
     class SinKey(Config):
         GOOGLE_API_KEY = None
     parser = llm_parser.LLMTransactionParser(SinKey())
     assert not parser.is_active() and parser.parse_batch(["algo"]) == []
+    assert fake.calls == []
 
 
 def test_modelo_por_defecto_si_la_variable_esta_vacia(monkeypatch):
     # En GitHub, una variable sin definir llega como texto vacío
-    monkeypatch.setattr(llm_parser.genai, "Client", lambda api_key: None)
-    monkeypatch.setenv("GEMINI_MODEL", "")
+    gemini_simulado(monkeypatch, {"GEMINI_MODEL": ""})
     assert llm_parser.LLMTransactionParser(Config()).model_name == llm_parser.MODELO_POR_DEFECTO
     assert "latest" not in llm_parser.MODELO_POR_DEFECTO
 
 
-def test_error_de_gemini_sube_con_su_causa(monkeypatch):
+def test_error_de_gemini_sube_con_su_causa_y_no_se_reintenta_si_es_permanente(monkeypatch):
     import pytest
-
-    class ModeloInexistente:
-        def generate_content(self, **k):
-            raise Exception("404 NOT_FOUND models/x is not found")
-    monkeypatch.setattr(llm_parser.genai, "Client", lambda api_key: types.SimpleNamespace(models=ModeloInexistente()))
-    monkeypatch.setattr(llm_parser.types, "GenerateContentConfig", lambda **k: k)
+    fake = gemini_simulado(monkeypatch, error=Exception("404 NOT_FOUND models/x is not found"))
     parser = llm_parser.LLMTransactionParser(Config())
     with pytest.raises(RuntimeError, match="404 NOT_FOUND"):
         parser.parse_batch([{"id": 0, "texto": "super 15 lucas"}])
+    assert len(fake.calls) == 1  # un modelo inexistente no mejora reintentando

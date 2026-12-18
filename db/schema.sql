@@ -150,16 +150,38 @@ comment on table claves_api is 'Claves de sistemas externos para POST /parse. Se
 
 
 -- ---------------------------------------------------------------------
+-- llamadas_ia  (medición de cada intento de llamada a un modelo; Paso 4b)
+-- ---------------------------------------------------------------------
+create table llamadas_ia (
+    id            bigint generated always as identity primary key,
+    creada_en     timestamptz not null default now(),
+    proveedor     text not null,               -- gemini, groq, openrouter, cerebras
+    modelo        text not null,
+    modo          text not null check (modo in ('app', 'bot')),
+    tarea         text not null,               -- movimientos, metas
+    intento       smallint not null default 1, -- 2 = reintento
+    duracion_ms   integer not null,
+    ok            boolean not null,            -- respondió a tiempo y con JSON válido
+    json_valido   boolean,                     -- NULL si no llegó respuesta
+    error         text                         -- causa corta (sin datos del usuario)
+);
+comment on table llamadas_ia is
+    'Una fila por intento de llamada a un modelo de IA. Sin textos del usuario: solo tiempos y resultados.';
+create index llamadas_ia_modelo_fecha on llamadas_ia (proveedor, modelo, creada_en);
+
+
+-- ---------------------------------------------------------------------
 -- Permisos y RLS (seguridad por fila)
 -- ---------------------------------------------------------------------
 -- Supabase da por defecto todos los permisos a anon/authenticated en tablas nuevas: se quitan.
-revoke all on usuarios, movimientos, metas, config_privada, claves_api from anon, authenticated;
+revoke all on usuarios, movimientos, metas, config_privada, claves_api, llamadas_ia from anon, authenticated;
 
 alter table usuarios       enable row level security;
 alter table movimientos    enable row level security;
 alter table metas          enable row level security;
 alter table config_privada enable row level security;
 alter table claves_api     enable row level security;
+alter table llamadas_ia    enable row level security;  -- econo_app sin permisos: solo la conexión de admin
 
 -- Qué puede hacer la API cuando opera en nombre de un usuario
 grant select                         on usuarios       to econo_app;

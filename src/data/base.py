@@ -139,3 +139,12 @@ class RepositorioDatos(ABC):
     @abstractmethod
     def guardar_meta(self, cliente: Cliente, meta: Meta) -> None:
         """Reemplaza la meta vigente."""
+
+    # ---------- Medición de la IA (Paso 4b) ----------
+    # No son abstractos: con Sheets no se mide nada.
+    def registrar_llamada_ia(self, datos: Dict[str, Any]) -> None:
+        """Guarda un intento de llamada a un modelo (ver tabla llamadas_ia)."""
+
+    def resumen_llamadas_ia(self) -> List[Dict[str, Any]]:
+        """Por modelo: llamadas, errores, JSON inválido y tiempo mediano, últimas 24 h y 7 días anteriores."""
+        return []

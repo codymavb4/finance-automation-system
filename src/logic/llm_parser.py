@@ -1,7 +1,5 @@
 import os
 
-from google import genai
-from google.genai import types
 import json
 import typing_extensions as typing
 from typing import List, Dict, Any, Optional
@@ -9,41 +7,38 @@ from datetime import datetime
 
 from src.logic.private_content import parser_rules
 
-# Modelo fijo y con nombre: el alias "gemini-flash-latest" dejó de existir (14/12/2026)
-# y el bot falló sin que cambiara nada del código. Para cambiarlo sin tocar código:
-# variable GEMINI_MODEL (en GitHub: Settings → Secrets and variables → Actions → Variables).
-MODELO_POR_DEFECTO = "gemini-3.8-flash"
+from src.logic.modelos_ia import MODELO_GEMINI_POR_DEFECTO, CadenaModelos
+
+# Modelo fijo y con nombre: el alias "gemini-flash-latest" dejó de existir (14/12/2026).
+# Los modelos se eligen con el secret MODELOS_IA (ver src/logic/modelos_ia.py); sin él,
+# Gemini con GEMINI_MODEL o este modelo.
+MODELO_POR_DEFECTO = MODELO_GEMINI_POR_DEFECTO
+
 
 class LLMTransactionParser:
-    def __init__(self, config, rapido: bool = False):
+    def __init__(self, config, rapido: bool = False, medidor=None, cadena: Optional[CadenaModelos] = None):
         """
-        rapido=True: sin razonamiento extendido (thinking_budget=0). Lo usa la carga
-        en la app web, donde el usuario espera: ~5 s en vez de 1-3 minutos (18/12/2026).
-        El bot nocturno usa el modo normal, que entiende mejor la jerga.
+        rapido=True: la carga en la app web, donde el usuario espera (timeout corto,
+        plazo total y Gemini sin razonamiento extendido). El bot usa el modo normal.
+        medidor: guarda cada intento en llamadas_ia (ver RepositorioDatos.registrar_llamada_ia).
         """
         self.config = config
         self.api_key = config.GOOGLE_API_KEY
         self.rapido = rapido
-        
-        self.client = None
-        self.model_name = (os.getenv("GEMINI_MODEL") or "").strip() or MODELO_POR_DEFECTO
+        self.cadena = cadena or CadenaModelos(rapido=rapido, medidor=medidor, leer=self._leer)
+        primero = self.cadena.modelos[0] if self.cadena.modelos else None
+        self.model_name = primero.nombre if primero else MODELO_POR_DEFECTO
 
-        if not self.api_key:
-            return
+    def _leer(self, clave: str) -> str:
+        """La clave de Gemini sale del config (como siempre); el resto, de secrets/.env."""
+        if clave in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+            return self.api_key or ""
+        from src.services.secrets_helper import get_setting
+        return get_setting(clave)
 
-        self.client = genai.Client(api_key=self.api_key)
-
-    def _generate_json(self, prompt: str) -> str:
-        """Una llamada a Gemini que devuelve JSON (texto)."""
-        response = self.client.models.generate_content(
-            model=self.model_name,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                thinking_config=types.ThinkingConfig(thinking_budget=0) if self.rapido else None,
-            ),
-        )
-        return response.text
+    def _generate_json(self, prompt: str, tarea: str = "movimientos") -> Any:
+        """JSON (ya interpretado) de la primera respuesta válida de la cadena de modelos."""
+        return self.cadena.generar_json(prompt, tarea=tarea)
 
     def parse_batch(self, raw_rows: List[Any]) -> List[Dict[str, Any]]:
         """
@@ -51,7 +46,7 @@ class LLMTransactionParser:
         Cada objeto devuelto incluye el "id" del texto del que salió, para poder
         asignarle su fecha/hora de carga.
         """
-        if not self.api_key or not raw_rows:
+        if not self.is_active() or not raw_rows:
             return []
 
         items = [
@@ -103,12 +98,9 @@ class LLMTransactionParser:
         ]
         """
 
-        # Si Gemini falla, el error sube con su causa real (modelo inexistente, límite de uso,
-        # JSON roto) y el processor no guarda nada. Antes se tragaba y decía "¿caída o límite?".
-        try:
-            parsed_data = json.loads(self._generate_json(prompt))
-        except Exception as e:
-            raise RuntimeError(f"Gemini ({self.model_name}): {e}") from e
+        # Si todos los modelos fallan, el error sube con la causa de cada uno y el
+        # processor no guarda nada.
+        parsed_data = self._generate_json(prompt, tarea="movimientos")
         return parsed_data if isinstance(parsed_data, list) else []
 
     def _get_categories_string(self) -> str:
@@ -117,10 +109,10 @@ class LLMTransactionParser:
         return ", ".join(sorted(list(all_cats)))
     
     def is_active(self) -> bool:
-        return bool(self.api_key)
+        return self.cadena.activa()
 
     def parse_goals(self, raw_rows: List[str]) -> List[Dict[str, Any]]:
-        if not self.api_key or not raw_rows:
+        if not self.is_active() or not raw_rows:
             return []
 
         current_date_str = datetime.now().strftime("%Y-%m-%d")
@@ -156,8 +148,8 @@ class LLMTransactionParser:
         """
 
         try:
-            parsed_data = json.loads(self._generate_json(prompt))
+            parsed_data = self._generate_json(prompt, tarea="metas")
             return parsed_data if isinstance(parsed_data, list) else []
         except Exception as e:
-            print(f"(!) Error Gemini Goals: {e}")
+            print(f"(!) Error de la IA con las metas: {e}")
             return []

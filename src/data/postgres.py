@@ -218,3 +218,31 @@ class RepositorioPostgres(RepositorioDatos):
             cur.execute("update metas set activa = false where usuario_id = %s and activa", (usuario_id,))
             cur.execute("insert into metas (usuario_id, nombre, monto_objetivo, fecha_objetivo) "
                         "values (%s, %s, %s, %s)", (usuario_id, meta.nombre, meta.monto, fecha))
+
+    # ---------- Medición de la IA (Paso 4b) ----------
+    CAMPOS_LLAMADA = ("proveedor", "modelo", "modo", "tarea", "intento", "duracion_ms", "ok", "json_valido", "error")
+
+    def registrar_llamada_ia(self, datos: Dict[str, Any]) -> None:
+        valores = {c: datos.get(c) for c in self.CAMPOS_LLAMADA}
+        valores["intento"] = valores["intento"] or 1
+        with self._tx() as cur:
+            cur.execute(
+                "insert into llamadas_ia (proveedor, modelo, modo, tarea, intento, duracion_ms, ok, json_valido, error) "
+                "values (%(proveedor)s, %(modelo)s, %(modo)s, %(tarea)s, %(intento)s, %(duracion_ms)s, %(ok)s, "
+                "%(json_valido)s, %(error)s)", valores)
+
+    def resumen_llamadas_ia(self) -> List[Dict[str, Any]]:
+        with self._tx() as cur:
+            cur.execute("""
+                select proveedor, modelo,
+                       case when creada_en >= now() - interval '24 hours' then 'ultimas_24h' else 'previos_7d' end as periodo,
+                       count(*)                                           as llamadas,
+                       count(*) filter (where not ok)                     as errores,
+                       count(*) filter (where json_valido is false)       as json_invalido,
+                       percentile_cont(0.5) within group (order by duracion_ms)::int as mediana_ms
+                from llamadas_ia
+                where creada_en >= now() - interval '8 days'
+                group by 1, 2, 3
+                order by 1, 2, 3
+            """)
+            return [dict(r) for r in cur.fetchall()]

@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased] - Phase 3, Step 4b (AI reliability)
+### Added
+- **Model chain with fallback** (`src/logic/modelos_ia.py`): the `MODELOS_IA` secret lists `provider/model` in order (Gemini, Groq, Cerebras, OpenRouter). Each call has a timeout (12 s in the app, 300 s in the nightly bot) and one retry on transient errors (5xx, 429, timeout, broken JSON); permanent errors (bad key, unknown model) go straight to the next model. In the app the whole chain is capped at 40 s. Models without their API key are skipped. Without `MODELOS_IA`, only Gemini is used, as before.
+- **Call metrics** in the new `llamadas_ia` table (`db/migraciones/4b_llamadas_ia.sql`): provider, model, mode, task, attempt, duration, success and JSON validity. No user text is stored. A metrics failure never blocks an entry.
+- **"Salud de la IA"** in the admin panel: per-model table (last 24 h vs. previous 7 days) and a warning when a model fails, returns broken JSON or slows down noticeably.
+
 ## [Unreleased] - Phase 3, Step 4 (cut-over to Supabase)
 ### Added
 - **Instant entry:** a "Cargar movimiento" box at the top of the dashboard. Each line goes through the same `TransactionProcessor` as the nightly bot and is saved right away through `src/data` with `origen = 'app'`; the dashboard cache is cleared so it shows up at once. Lines starting with `META` update the goal. If the AI cannot process everything, nothing is saved.
