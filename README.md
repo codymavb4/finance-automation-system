@@ -79,6 +79,8 @@ El objetivo es pasar de una hoja de Google por cliente, procesada una vez por d�
   - [x] Medición de cada llamada (modelo, tiempo, errores, respuesta válida) y aviso en el panel de admin cuando un modelo empeora
 - [ ] **Paso 5 — API con FastAPI:** cada movimiento se procesa y se guarda al instante, con la cotización de ese momento. El borrador de Google Sheets deja de existir y el acceso a la base pasa a un rol limitado que respeta la seguridad por fila
 - [ ] **Paso 6 — Diccionario de jerga que aprende:** EconoTotal reconoce al instante las expresiones que ya conoce y aprende las nuevas. Lo aprendido se revisa antes de usarse para todos los usuarios
+  - [x] Hecho en modo sombra (aprende y se compara con la IA, sin reemplazarla); se activa después de la demo
+  - [ ] Pendiente (después del 24/12): resolver sin IA las palabras de gastos hormiga dentro de su tope de monto (hoy quedan en "Depende del monto" y van siempre a la IA)
 - [x] **Paso 7 — Precio real de CEDEARs y cripto** por símbolo, con fuente y hora visibles (data912/BYMA y CriptoYa/CoinGecko; último precio conocido hasta 3 días en la tabla `precios`)
   - [ ] Pendiente (después del 24/12): si se carga una compra sin monto ("compré 0.01 BTC"), completarlo con el precio de ese momento y avisarlo en la confirmación
 - [ ] **Paso 8 — App web en React y beta**
