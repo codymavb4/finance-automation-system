@@ -98,7 +98,8 @@ def test_porcentaje_estilo_argentino(valor, esperado):
     assert plano(porcentaje(valor)) == esperado
 
 
-@pytest.mark.parametrize("valor, esperado", [(100, "100"), (0.0125, "0,0125"), (1500, "1.500"), (2.5, "2,5"), (-3, "−3")])
+@pytest.mark.parametrize("valor, esperado", [(100, "100"), (0.0125, "0,0125"), (1500, "1.500"), (2.5, "2,5"), (-3, "−3"),
+                                             (26.66666667, "26,67"), (0.00012345, "0,00012345"), (1000000, "1.000.000")])
 def test_cantidad_sin_ceros_de_mas(valor, esperado):
     assert cantidad(valor) == esperado
 

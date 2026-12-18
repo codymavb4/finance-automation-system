@@ -48,11 +48,15 @@ def porcentaje(valor: Any, decimales: int = 2) -> str:
 
 
 def cantidad(valor: Any) -> str:
-    """Unidades de un activo, sin ceros de más: 100 -> "100"; 0.0125 -> "0,0125"; 1500 -> "1.500"."""
+    """Unidades de un activo, sin ceros de más: 100 -> "100"; 26.6667 -> "26,67"; 0.0125 -> "0,0125".
+    Desde 1 unidad, 2 decimales (dólares, CEDEARs); menos de 1, hasta 8 (cripto)."""
     numero = _a_numero(valor)
     if numero is None:
         return "—"
-    texto = _separadores(f"{numero:,.8f}").rstrip("0").rstrip(",")
+    decimales = 2 if abs(numero) >= 1 else 8
+    texto = _separadores(f"{numero:,.{decimales}f}")
+    if "," in texto:
+        texto = texto.rstrip("0").rstrip(",")
     return texto.replace("-", "−")
 
 

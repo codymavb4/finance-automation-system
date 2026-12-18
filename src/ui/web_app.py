@@ -20,6 +20,7 @@ from src.data.base import meta_como_filas
 from src.logic.carga import cargar_texto, mensaje_carga
 from src.logic.formato import cantidad, dolares, escapar_markdown, pesos, plazo_meta, porcentaje
 from src.ui.cotizaciones import html_cotizaciones, tarjetas_cotizacion
+from src.ui.tabla_activos import tabla_activos
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
@@ -684,29 +685,11 @@ def main():
 
             st.divider()
 
-            # 4. Tabla Detallada
-            df_portfolio = pd.DataFrame([{
-                "Activo": v.tenencia.nombre,
-                "Tenencia": None if v.tenencia.incompleta else v.tenencia.cantidad,
-                "Precio Mercado": v.precio,
-                "Valor Actual": v.valor,
-                "Costo Orig.": v.tenencia.costo,
-                "Rendimiento ($)": v.rendimiento,
-                "Rendimiento (%)": v.rendimiento_pct,
-                "Fuente / Nota": v.fuente or v.nota,
-            } for v in valuaciones])
-
-            # Montos al estilo argentino ($ 1.500.000); lo que no tiene valor, con raya o "sin cotización"
-            def fmt_precio(x):
-                return "sin cotización" if x is None or pd.isna(x) else pesos(x, 2)
-
-            df_portfolio["Tenencia"] = df_portfolio["Tenencia"].map(cantidad)
-            df_portfolio["Precio Mercado"] = df_portfolio["Precio Mercado"].map(fmt_precio)
-            for col in ("Valor Actual", "Costo Orig.", "Rendimiento ($)"):
-                df_portfolio[col] = df_portfolio[col].map(pesos)
-            df_portfolio["Rendimiento (%)"] = df_portfolio["Rendimiento (%)"].map(porcentaje)
-
+            # 4. Tabla por activo: 5 columnas cortas, entra en el celular sin deslizar (src/ui/tabla_activos.py)
+            df_portfolio, notas = tabla_activos(valuaciones)
             st.dataframe(df_portfolio, width="stretch", hide_index=True)
+            for nota in notas:
+                st.caption(f"— {escapar_markdown(nota)}")
 
     st.markdown(render_footer(), unsafe_allow_html=True)
 
