@@ -49,6 +49,19 @@ st.markdown("""
     .block-container {
         padding-top: 2rem;
     }
+    /* Encabezado */
+    .et-header { display: flex; align-items: center; margin-bottom: 20px; }
+    .et-logo { height: 60px; margin-right: 15px; border-radius: 10px; }
+    .et-titulo { margin: 0 !important; font-size: 3rem !important; line-height: 1 !important; }
+    .et-subtitulo { margin: 0; color: #888; font-size: 1.1rem; font-weight: 500; }
+    /* Celular: encabezado compacto para que la carga y las métricas entren en la primera pantalla */
+    @media (max-width: 640px) {
+        .block-container { padding-top: 3.5rem; }
+        .et-header { margin-bottom: 8px; }
+        .et-logo { height: 36px; margin-right: 10px; border-radius: 8px; }
+        .et-titulo { font-size: 1.6rem !important; padding: 0 !important; }
+        .et-subtitulo { font-size: 0.8rem; }
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -63,18 +76,20 @@ def render_header():
     if os.path.exists(logo_path):
         img_b64 = get_img_as_base64(logo_path)
         return f"""
-        <div style="display: flex; align-items: center; margin-bottom: 20px;">
-            <img src="data:image/jpeg;base64,{img_b64}" style="height: 60px; margin-right: 15px; border-radius: 10px;">
+        <div class="et-header">
+            <img src="data:image/jpeg;base64,{img_b64}" class="et-logo">
             <div style="display: flex; flex-direction: column;">
-                <h1 style="margin: 0; font-size: 3rem; line-height: 1;">EconoTotal</h1>
-                <p style="margin: 0; color: #888; font-size: 1.1rem; font-weight: 500;">Dashboard Financiero {datetime.now().year}</p>
+                <h1 class="et-titulo">EconoTotal</h1>
+                <p class="et-subtitulo">Dashboard Financiero {datetime.now().year}</p>
             </div>
         </div>
         """
     return f"""
-        <div style="margin-bottom: 20px;">
-            <h1 style="margin: 0; font-size: 3rem; line-height: 1;">EconoTotal</h1>
-            <p style="margin: 0; color: #888; font-size: 1.1rem; font-weight: 500;">Versión 3.7 - Dashboard Financiero {datetime.now().year}</p>
+        <div class="et-header">
+            <div style="display: flex; flex-direction: column;">
+                <h1 class="et-titulo">EconoTotal</h1>
+                <p class="et-subtitulo">Dashboard Financiero {datetime.now().year}</p>
+            </div>
         </div>
     """
 
