@@ -18,7 +18,7 @@ from src.services.secrets_helper import is_admin, get_setting
 from src.data import obtener_repositorio
 from src.data.base import meta_como_filas
 from src.logic.carga import cargar_texto, mensaje_carga
-from src.logic.formato import cantidad, dolares, escapar_markdown, pesos, porcentaje
+from src.logic.formato import cantidad, dolares, escapar_markdown, pesos, plazo_meta, porcentaje
 from src.ui.cotizaciones import html_cotizaciones, tarjetas_cotizacion
 
 # --- CONFIGURACIÓN DE PÁGINA ---
@@ -550,8 +550,8 @@ def main():
             
             m1, m2, m3 = st.columns(3)
             m1.caption(f"💰 **Faltan:** {escapar_markdown(pesos(meta_data['monto_faltante']))}")
-            dias = meta_data['dias_restantes']
-            m2.caption(f"📅 **Días Restantes:** {dias}" if dias >= 0 else f"⌛ **Meta vencida** hace {-dias} días")
+            plazo = plazo_meta(meta_data.get('fecha_objetivo'))
+            m2.caption(("⌛ " if plazo.startswith("**Vencida") else "📅 ") + plazo)
             m3.caption(f"📉 **Ahorro/Mes:** {escapar_markdown(pesos(meta_data['ahorro_mensual_necesario']))}")
 
     st.markdown("---")

@@ -129,6 +129,7 @@ class FinancialAnalytics:
                 "monto_faltante": 0.0,
                 "superavit": 0.0,
                 "dias_restantes": 0,
+                "fecha_objetivo": None,
                 "ahorro_mensual_necesario": 0.0
             }
 
@@ -154,6 +155,7 @@ class FinancialAnalytics:
             "monto_faltante": faltante,
             "superavit": superavit,
             "dias_restantes": dias_restantes,
+            "fecha_objetivo": target_date_obj,
             "ahorro_mensual_necesario": ahorro_mensual
         }
 

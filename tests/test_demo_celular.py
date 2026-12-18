@@ -111,3 +111,28 @@ def test_dolares(valor, esperado):
 def test_tus_dolares_al_oficial():
     """La cuenta de la tarjeta: los dólares que tenés por el oficial venta."""
     assert round(26.66666667 * 1650) == 44000
+
+
+# ---------- Plazo de la meta ----------
+from datetime import date, datetime  # noqa: E402
+
+from src.logic.formato import plazo_meta  # noqa: E402
+
+HOY = date(2026, 12, 19)
+
+
+@pytest.mark.parametrize("fecha, esperado", [
+    (date(2027, 3, 24), "**Días restantes:** 95 (24/03/2027)"),
+    (datetime(2027, 3, 24), "**Días restantes:** 95 (24/03/2027)"),
+    (date(2026, 12, 19), "**Días restantes:** 0 (19/12/2026)"),
+    (date(2026, 3, 24), "**Vencida** el 24/03/2026"),
+    (None, "**Sin fecha límite**"),
+])
+def test_plazo_meta(fecha, esperado):
+    assert plazo_meta(fecha, hoy=HOY) == esperado
+
+
+def test_la_meta_devuelve_su_fecha():
+    from src.logic.analytics import FinancialAnalytics
+    meta = FinancialAnalytics([], [["Viaje"], ["1000"], ["2027-03-24"]]).calculate_meta_status(0)
+    assert meta["fecha_objetivo"].date() == date(2027, 3, 24)

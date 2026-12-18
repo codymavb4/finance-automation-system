@@ -1,6 +1,7 @@
 """Formato de números para mostrar en la app (estilo argentino: $ 1.500.000,50).
 Entre "$" y el número va un espacio que no se parte (NBSP)."""
 import math
+from datetime import date, datetime
 from typing import Any, Optional
 
 
@@ -53,6 +54,20 @@ def cantidad(valor: Any) -> str:
         return "—"
     texto = _separadores(f"{numero:,.8f}").rstrip("0").rstrip(",")
     return texto.replace("-", "−")
+
+
+def plazo_meta(fecha_objetivo: Any, hoy: Optional[date] = None) -> str:
+    """Plazo de la meta en markdown: "**Días restantes:** 95 (24/03/2027)" o "**Vencida** el 24/03/2026"."""
+    if fecha_objetivo is None:
+        return "**Sin fecha límite**"
+    if isinstance(fecha_objetivo, datetime):
+        fecha_objetivo = fecha_objetivo.date()
+    hoy = hoy or date.today()
+    fecha = fecha_objetivo.strftime("%d/%m/%Y")
+    dias = (fecha_objetivo - hoy).days
+    if dias < 0:
+        return f"**Vencida** el {fecha}"
+    return f"**Días restantes:** {dias} ({fecha})"
 
 
 def escapar_markdown(texto: Optional[str]) -> str:
