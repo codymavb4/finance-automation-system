@@ -14,7 +14,8 @@ CEREBRAS_API_KEY, OPENROUTER_API_KEY. Un modelo sin clave se saltea.
 
 Por cada modelo: una llamada con tiempo máximo y, si el error es pasajero
 (caída, límite, tiempo agotado, JSON roto), un reintento. Si vuelve a fallar,
-pasa al siguiente. En la app (modo rápido) hay además un plazo total.
+pasa al siguiente. En la app (modo rápido) un tiempo agotado pasa directo al
+siguiente modelo, sin reintento, y hay además un plazo total.
 Cada intento se mide con `medidor` (tabla llamadas_ia), sin textos del usuario.
 """
 import json
@@ -58,10 +59,12 @@ class Modelo:
 
 
 class ErrorModelo(Exception):
-    def __init__(self, mensaje: str, pasajero: bool, json_valido: Optional[bool] = None):
+    def __init__(self, mensaje: str, pasajero: bool, json_valido: Optional[bool] = None, por_tiempo: bool = False):
+        """pasajero: puede andar si se reintenta. por_tiempo: se agotó el tiempo (en la app no se reintenta)."""
         super().__init__(mensaje)
         self.pasajero = pasajero
         self.json_valido = json_valido
+        self.por_tiempo = por_tiempo
 
 
 # ---------- Configuración ----------
@@ -125,7 +128,7 @@ def json_de_respuesta(texto: str) -> Any:
 
 def _error_http(proveedor: str, codigo: int, detalle: str) -> ErrorModelo:
     pasajero = codigo in (408, 425, 429) or codigo >= 500
-    return ErrorModelo(f"{proveedor} HTTP {codigo}: {detalle[:160]}", pasajero)
+    return ErrorModelo(f"{proveedor} HTTP {codigo}: {detalle[:160]}", pasajero, por_tiempo=codigo in (408, 504))
 
 
 # ---------- Llamadas por proveedor ----------
@@ -149,27 +152,60 @@ def _llamar_gemini(modelo: Modelo, clave: str, prompt: str, timeout: float, rapi
         if codigo:
             raise _error_http("gemini", int(codigo.group(1)), texto) from e
         # Tiempo agotado o error de red: pasajero
-        raise ErrorModelo(f"gemini: {type(e).__name__}: {texto[:160]}", pasajero=True) from e
+        por_tiempo = "timeout" in (type(e).__name__ + texto).lower()
+        raise ErrorModelo(f"gemini: {type(e).__name__}: {texto[:160]}", pasajero=True, por_tiempo=por_tiempo) from e
     return respuesta.text or ""
 
 
+MAX_TOKENS_SALIDA = 8192  # con el valor por defecto (2048) los modelos que razonan se quedan sin respuesta
+
+
+def _leer_con_plazo(r, plazo: float, proveedor: str, total: float) -> bytes:
+    """
+    Cuerpo de la respuesta con un tiempo TOTAL máximo. El timeout de requests solo mide
+    el silencio entre bytes, y OpenRouter manda espacios de "sigo procesando" mientras
+    el modelo piensa: sin esto, una llamada con 60 s de límite tardó 278 s (18/12/2026).
+    """
+    limite = time.monotonic() + plazo
+    partes = []
+    try:
+        for parte in r.iter_content(chunk_size=8192):
+            partes.append(parte)
+            if time.monotonic() > limite:
+                raise ErrorModelo(f"{proveedor}: tiempo agotado ({total:.0f} s)", pasajero=True, por_tiempo=True)
+    finally:
+        r.close()
+    return b"".join(partes)
+
+
 def _llamar_openai(modelo: Modelo, clave: str, prompt: str, timeout: float, rapido: bool) -> str:
+    proveedor = modelo.proveedor
+    inicio = time.monotonic()
     try:
         r = requests.post(
-            URLS_OPENAI[modelo.proveedor],
+            URLS_OPENAI[proveedor],
             headers={"Authorization": f"Bearer {clave}", "Content-Type": "application/json"},
-            json={"model": modelo.nombre, "temperature": 0,
+            json={"model": modelo.nombre, "temperature": 0, "max_tokens": MAX_TOKENS_SALIDA,
                   "messages": [{"role": "user", "content": prompt + "\n\nRespondé SOLO con el JSON, sin texto alrededor."}]},
-            timeout=timeout,
+            timeout=(10, timeout),
+            stream=True,
         )
+        cuerpo = _leer_con_plazo(r, max(0.0, timeout - (time.monotonic() - inicio)), proveedor, timeout)
     except requests.RequestException as e:
-        raise ErrorModelo(f"{modelo.proveedor}: {type(e).__name__}", pasajero=True) from e
+        raise ErrorModelo(f"{proveedor}: {type(e).__name__}", pasajero=True,
+                          por_tiempo=isinstance(e, requests.Timeout)) from e
     if r.status_code != 200:
-        raise _error_http(modelo.proveedor, r.status_code, r.text)
+        raise _error_http(proveedor, r.status_code, cuerpo.decode("utf-8", "replace"))
     try:
-        return r.json()["choices"][0]["message"]["content"] or ""
+        eleccion = json.loads(cuerpo)["choices"][0]
+        texto = eleccion["message"].get("content") or ""
     except (ValueError, KeyError, IndexError, TypeError) as e:
-        raise ErrorModelo(f"{modelo.proveedor}: respuesta con otro formato", pasajero=True) from e
+        raise ErrorModelo(f"{proveedor}: respuesta con otro formato", pasajero=True) from e
+    if eleccion.get("finish_reason") == "length":
+        raise ErrorModelo(f"{proveedor}: respuesta cortada por largo", pasajero=False)
+    if not texto.strip():
+        raise ErrorModelo(f"{proveedor}: respuesta vacía", pasajero=True)
+    return texto
 
 
 LLAMADAS = {"gemini": _llamar_gemini, **{p: _llamar_openai for p in URLS_OPENAI}}
@@ -249,4 +285,6 @@ class CadenaModelos:
                     print(f"[WARN] IA: {modelo.etiqueta} falló (intento {intento}): {e}")
                     if not e.pasajero:
                         break  # error permanente (clave, modelo inexistente): no tiene sentido reintentar
+                    if self.rapido and e.por_tiempo:
+                        break  # en la app, esperar otra vez al mismo modelo lento es peor que probar el siguiente
         raise RuntimeError("Ningún modelo respondió. " + " | ".join(causas))

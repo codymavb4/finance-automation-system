@@ -4,6 +4,9 @@
 ### Added
 - **Model chain with fallback** (`src/logic/modelos_ia.py`): the `MODELOS_IA` secret lists `provider/model` in order (Gemini, Groq, Cerebras, OpenRouter). Each call has a timeout (12 s in the app, 300 s in the nightly bot) and one retry on transient errors (5xx, 429, timeout, broken JSON); permanent errors (bad key, unknown model) go straight to the next model. In the app the whole chain is capped at 40 s. Models without their API key are skipped. Without `MODELOS_IA`, only Gemini is used, as before.
 - **Call metrics** in the new `llamadas_ia` table (`db/migraciones/4b_llamadas_ia.sql`): provider, model, mode, task, attempt, duration, success and JSON validity. No user text is stored. A metrics failure never blocks an entry.
+- Default chain tested on 2026-12-18: `gemini/gemini-3.8-flash, groq/openai/gpt-oss-120b, openrouter/z-ai/glm-5.3:free`. Discarded: `gpt-oss-20b` (empty answers), `qwen3.8-27b` (amounts ×1000), Gemma 4 `:free` (rate-limited upstream), Nemotron `:free` (over 60 s).
+- The timeout is now total: OpenRouter keeps the connection alive with whitespace, so a 60 s read timeout let one call run for 278 s. Responses cut by length or empty count as failures; `max_tokens` raised to 8192 for reasoning models.
+- In the app a timed-out model is not retried: the next model is tried right away.
 - **"Salud de la IA"** in the admin panel: per-model table (last 24 h vs. previous 7 days) and a warning when a model fails, returns broken JSON or slows down noticeably.
 
 ## [Unreleased] - Phase 3, Step 4 (cut-over to Supabase)

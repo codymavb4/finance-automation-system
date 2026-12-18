@@ -78,6 +78,21 @@ def test_el_reintento_puede_salvar_la_llamada():
     assert c.generar_json("p") == [{"id": 0}] and llamados == ["gemini/a", "gemini/a"]
 
 
+def test_en_la_app_un_tiempo_agotado_pasa_directo_al_siguiente_y_en_el_bot_se_reintenta():
+    lento = ErrorModelo("504", pasajero=True, por_tiempo=True)
+    app, llamados_app = cadena("gemini/a, groq/b", {"gemini": [lento, OK], "groq": [OK]}, rapido=True)
+    app.generar_json("p")
+    assert llamados_app == ["gemini/a", "groq/b"]
+    bot, llamados_bot = cadena("gemini/a, groq/b", {"gemini": [lento, OK], "groq": [OK]}, rapido=False)
+    bot.generar_json("p")
+    assert llamados_bot == ["gemini/a", "gemini/a"]
+
+
+@pytest.mark.parametrize("status,por_tiempo", [(504, True), (408, True), (503, False), (429, False)])
+def test_que_errores_http_son_por_tiempo(status, por_tiempo):
+    assert modelos_ia._error_http("x", status, "").por_tiempo is por_tiempo
+
+
 def test_error_permanente_pasa_directo_al_siguiente():
     c, llamados = cadena("gemini/a, groq/b", {"gemini": [ErrorModelo("404", pasajero=False)], "groq": [OK]})
     c.generar_json("p")
@@ -112,7 +127,7 @@ def test_si_todos_fallan_el_error_trae_cada_causa():
 def test_en_la_app_el_plazo_total_corta_la_cadena(monkeypatch):
     monkeypatch.setattr(modelos_ia, "_setting", lambda k: "")
     reloj = Reloj()
-    lento = (25, ErrorModelo("timeout", pasajero=True))
+    lento = (25, ErrorModelo("503 lento", pasajero=True))
     c, llamados = cadena("gemini/a, groq/b, cerebras/c", {"gemini": [lento, lento], "groq": [OK], "cerebras": [OK]},
                          rapido=True, reloj=reloj)
     with pytest.raises(RuntimeError, match="a tiempo"):
@@ -152,24 +167,64 @@ def test_json_de_respuesta_roto_es_error():
 
 
 class FakeResp:
-    def __init__(self, status, payload=None, text=""):
-        self.status_code, self.payload, self.text = status, payload, text
+    """Respuesta HTTP leída por partes (stream=True). `pausa` = segundos que avanza el reloj por parte."""
+    def __init__(self, status, payload=None, text="", partes=None):
+        import json as _json
+        self.status_code = status
+        cuerpo = _json.dumps(payload).encode() if payload is not None else text.encode()
+        self.partes = partes if partes is not None else [cuerpo]
+        self.cerrada = False
 
-    def json(self):
-        return self.payload
+    def iter_content(self, chunk_size):
+        yield from self.partes
+
+    def close(self):
+        self.cerrada = True
+
+
+def respuesta_openai(contenido, finish="stop"):
+    return {"choices": [{"message": {"content": contenido}, "finish_reason": finish}]}
 
 
 def test_proveedor_compatible_con_openai(monkeypatch):
     enviado = {}
 
-    def post(url, headers, json, timeout):
-        enviado.update(url=url, headers=headers, body=json, timeout=timeout)
-        return FakeResp(200, {"choices": [{"message": {"content": OK}}]})
+    def post(url, headers, json, timeout, stream):
+        enviado.update(url=url, headers=headers, body=json, timeout=timeout, stream=stream)
+        return FakeResp(200, respuesta_openai(OK))
     monkeypatch.setattr(modelos_ia.requests, "post", post)
     texto = modelos_ia._llamar_openai(Modelo("groq", "m1"), "CLAVE", "prompt", 12, True)
     assert texto == OK
-    assert enviado["url"].startswith("https://api.groq.com/") and enviado["timeout"] == 12
+    assert enviado["url"].startswith("https://api.groq.com/") and enviado["timeout"] == (10, 12)
+    assert enviado["stream"] and enviado["body"]["max_tokens"] == modelos_ia.MAX_TOKENS_SALIDA
     assert enviado["headers"]["Authorization"] == "Bearer CLAVE" and enviado["body"]["model"] == "m1"
+
+
+def test_el_plazo_es_total_aunque_lleguen_espacios_de_espera(monkeypatch):
+    """OpenRouter manda espacios mientras el modelo piensa: el límite tiene que cortar igual."""
+    reloj = [0.0]
+    monkeypatch.setattr(modelos_ia.time, "monotonic", lambda: reloj[0])
+
+    def partes():
+        for _ in range(100):
+            reloj[0] += 10  # 10 s por cada espacio de espera
+            yield b" "
+    resp = FakeResp(200, partes=partes())
+    monkeypatch.setattr(modelos_ia.requests, "post", lambda *a, **k: resp)
+    with pytest.raises(ErrorModelo, match=r"tiempo agotado \(60 s\)") as e:
+        modelos_ia._llamar_openai(Modelo("openrouter", "m"), "k", "p", 60, True)
+    assert e.value.pasajero and resp.cerrada and reloj[0] <= 70
+
+
+@pytest.mark.parametrize("contenido,finish,mensaje,pasajero", [
+    ("", "stop", "vacía", True),
+    ('[{"id": 0', "length", "cortada", False),
+])
+def test_respuesta_vacia_o_cortada_es_error(monkeypatch, contenido, finish, mensaje, pasajero):
+    monkeypatch.setattr(modelos_ia.requests, "post", lambda *a, **k: FakeResp(200, respuesta_openai(contenido, finish)))
+    with pytest.raises(ErrorModelo, match=mensaje) as e:
+        modelos_ia._llamar_openai(Modelo("groq", "m"), "k", "p", 5, False)
+    assert e.value.pasajero is pasajero
 
 
 @pytest.mark.parametrize("status,pasajero", [(429, True), (503, True), (401, False), (404, False)])
