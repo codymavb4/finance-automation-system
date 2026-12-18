@@ -176,36 +176,59 @@ def get_processor():
 
 
 def render_carga(cliente):
-    """Carga en el momento: se procesa con la IA y se guarda ya, sin esperar al bot."""
+    """
+    Carga en el momento: se procesa con la IA y se guarda ya, sin esperar al bot.
+
+    Todo vive en una caja fija: el formulario y, debajo del botón, UN lugar para el aviso que
+    existe en cada corrida (vacío o no). Así ningún elemento cambia de posición entre corridas:
+    si cambiaba (antes el aviso verde iba arriba y desaparecía al guardar), mientras la IA
+    procesaba Streamlit mostraba en gris la caja de la corrida anterior y la página saltaba.
+    """
+    with st.container(key="carga"):
+        with st.form("carga_movimiento", clear_on_submit=True):
+            texto = st.text_area(
+                "✍️ Cargar movimiento",
+                placeholder="Ej: 15000 super coto\nCobré 800000 de sueldo\nMETA: Viaje, 2000000, 2027-06-30",
+                help="Un movimiento por línea. Para una meta, empezá la línea con META.",
+                height=90,
+            )
+            enviado = st.form_submit_button("Guardar", type="primary", width="stretch")
+        estado = st.empty()  # el único lugar del aviso: procesando, guardado o error
 
     aviso = st.session_state.pop('aviso_carga', None)
-    if aviso:
-        st.success(aviso)
+    aviso_meta = st.session_state.pop('aviso_meta', None)
+    if not (enviado and texto.strip()):
+        if aviso or aviso_meta:
+            with estado.container():
+                if aviso:
+                    st.success(aviso)
+                if aviso_meta:
+                    st.warning(aviso_meta)
+        return
 
-    with st.form("carga_movimiento", clear_on_submit=True):
-        texto = st.text_area(
-            "✍️ Cargar movimiento",
-            placeholder="Ej: 15000 super coto\nCobré 800000 de sueldo\nMETA: Viaje, 2000000, 2027-06-30",
-            help="Un movimiento por línea. Para una meta, empezá la línea con META.",
-            height=90,
-        )
-        enviado = st.form_submit_button("Guardar", type="primary", width="stretch")
-
-    if enviado and texto.strip():
+    with estado.container():
         with st.spinner("Procesando con la IA..."):
             try:
                 res = cargar_texto(get_repositorio(), cliente, texto, get_processor(),
                                   modo_diccionario=get_setting("DICCIONARIO_MODO"))
             except Exception as e:
-                st.error(f"❌ No se guardó nada: {e}")
-                return
-        aviso = mensaje_carga(res)  # lo que entendió la IA: "Super Coto · Supermercado · −$ 15.000"
-        if res.metas_sin_monto:
-            st.warning("⚠️ No se entendió el monto de la meta. Probá así: META: Viaje, 2000000")
-        if aviso:
-            st.session_state['aviso_carga'] = aviso
-            _load_data_cached.clear()  # que el dashboard lo muestre ya, sin esperar los 5 minutos
-            st.rerun()
+                res, error = None, e
+            else:
+                error = None
+    if error is not None:
+        estado.error(f"❌ No se guardó nada: {error}")
+        return
+    aviso = mensaje_carga(res)  # lo que entendió la IA: "Super Coto · Supermercado · −$ 15.000"
+    aviso_meta = ("⚠️ No se entendió el monto de la meta. Probá así: META: Viaje, 2000000"
+                  if res.metas_sin_monto else None)
+    if aviso_meta:
+        estado.warning(aviso_meta)
+    if aviso:
+        st.session_state['aviso_carga'] = aviso
+        if aviso_meta:
+            st.session_state['aviso_meta'] = aviso_meta  # que no se pierda con el rerun
+        _load_data_cached.clear()  # que el dashboard lo muestre ya, sin esperar los 5 minutos
+        st.rerun()
 
 
 # Gráficos: que se lean en un celular (leyenda horizontal, sin barra de herramientas, altura fija)

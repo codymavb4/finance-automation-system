@@ -17,6 +17,7 @@ class Resp:
 
 def load_auth(monkeypatch, responses):
     monkeypatch.setitem(sys.modules, "streamlit", types.SimpleNamespace(secrets={"FIREBASE_API_KEY": "K"}))
+    monkeypatch.delitem(sys.modules, "src.services.authentication", raising=False)  # importarlo con el streamlit falso
     mod = importlib.import_module("src.services.authentication")
     calls = []
 
