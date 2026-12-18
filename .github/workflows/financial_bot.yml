@@ -45,7 +45,9 @@ jobs:
           # Solo para LEER y limpiar el borrador de cada hoja (hasta el Paso 5)
           GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
-          # IA con respaldo (Paso 4b): lista "proveedor/modelo" en orden (variable del repo, no secret)
+          # IA con respaldo (Paso 4b): lista "proveedor/modelo" en orden (variable del repo, no secret).
+          # En el bot va primero el más preciso aunque sea lento:
+          #   openrouter/z-ai/glm-5.3:free, gemini/gemini-3.8-flash, groq/openai/gpt-oss-120b
           MODELOS_IA: ${{ vars.MODELOS_IA }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
