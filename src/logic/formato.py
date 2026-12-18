@@ -28,6 +28,15 @@ def pesos(valor: Any, decimales: int = 0) -> str:
     return f"{menos}$\u00a0{texto}"  # espacio que no se parte: "$" y el número nunca quedan en líneas distintas
 
 
+def dolares(valor: Any) -> str:
+    """26.6666 -> "US$ 26,67"; vacío -> "US$ —"."""
+    numero = _a_numero(valor)
+    if numero is None:
+        return "US$\u00a0—"
+    signo = "−\u2060" if numero < 0 else ""
+    return f"{signo}US$\u00a0{_separadores(f'{abs(numero):,.2f}')}"
+
+
 def porcentaje(valor: Any, decimales: int = 2) -> str:
     """0.1234 -> "12,34 %"; vacío -> "—"."""
     numero = _a_numero(valor)

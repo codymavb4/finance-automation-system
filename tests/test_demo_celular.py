@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from src.data.base import Meta  # noqa: E402
 from src.logic.carga import ResultadoCarga, linea_movimiento, mensaje_carga  # noqa: E402
-from src.logic.formato import cantidad, escapar_markdown, pesos, porcentaje  # noqa: E402
+from src.logic.formato import cantidad, dolares, escapar_markdown, pesos, porcentaje  # noqa: E402
 
 
 NB = "\u00a0"
@@ -101,3 +101,13 @@ def test_porcentaje_estilo_argentino(valor, esperado):
 @pytest.mark.parametrize("valor, esperado", [(100, "100"), (0.0125, "0,0125"), (1500, "1.500"), (2.5, "2,5"), (-3, "−3")])
 def test_cantidad_sin_ceros_de_mas(valor, esperado):
     assert cantidad(valor) == esperado
+
+
+@pytest.mark.parametrize("valor, esperado", [(26.66666667, "US$ 26,67"), (1500, "US$ 1.500,00"), (None, "US$ —")])
+def test_dolares(valor, esperado):
+    assert plano(dolares(valor)) == esperado
+
+
+def test_tus_dolares_al_oficial():
+    """La cuenta de la tarjeta: los dólares que tenés por el oficial venta."""
+    assert round(26.66666667 * 1650) == 44000

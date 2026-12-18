@@ -18,7 +18,7 @@ from src.services.secrets_helper import is_admin, get_setting
 from src.data import obtener_repositorio
 from src.data.base import meta_como_filas
 from src.logic.carga import cargar_texto, mensaje_carga
-from src.logic.formato import cantidad, escapar_markdown, pesos, porcentaje
+from src.logic.formato import cantidad, dolares, escapar_markdown, pesos, porcentaje
 from src.ui.cotizaciones import html_cotizaciones, tarjetas_cotizacion
 
 # --- CONFIGURACIÓN DE PÁGINA ---
@@ -671,8 +671,12 @@ def main():
 
             # Valor de los dólares al tipo de cambio oficial
             rate_oficial = dolar_srv.get_official_sell()
-            val_oficial = patrimonio.dolares_en_mano(tenencias) * rate_oficial
-            col_w3.metric("Valor Oficial (ARS)", pesos(val_oficial), help=f"Cotización Oficial Venta: {escapar_markdown(pesos(rate_oficial, 2))}")
+            usd = patrimonio.dolares_en_mano(tenencias)
+            col_w3.metric(
+                "Tus dólares al oficial", pesos(usd * rate_oficial),
+                delta=f"{dolares(usd)} × {pesos(rate_oficial)}", delta_color="off", delta_arrow="off",
+                help="Solo los dólares que tenés (sin CEDEARs ni cripto), pasados a pesos al oficial venta.",
+            )
 
             if al_costo:
                 st.caption("ℹ️ Los activos sin cotización se muestran a lo que pagaste, sin ganancia ni pérdida: "
