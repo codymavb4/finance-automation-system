@@ -107,7 +107,8 @@ class RepositorioSheets(RepositorioDatos):
     def leer_movimientos(self, cliente: Cliente) -> List[Dict[str, Any]]:
         return self._hoja(cliente).get_historical_data()
 
-    def guardar_movimientos(self, cliente: Cliente, filas: List[List[Any]]) -> None:
+    def guardar_movimientos(self, cliente: Cliente, filas: List[List[Any]], origen: str = "bot") -> None:
+        # La hoja no tiene columna de origen: se ignora.
         if filas:
             n = len(COLUMNAS_MOVIMIENTO)  # la hoja no tiene columnas para hora de carga ni texto original
             self._hoja(cliente).write_historico([list(f)[:n] for f in filas])

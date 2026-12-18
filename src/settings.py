@@ -111,9 +111,13 @@ class Settings:
                 self.CONFIG_SOURCE = "None (Default)"
 
         # --- CARGA DE CREDENCIALES ---
+        # Las de Google solo hacen falta para leer el borrador de la hoja (bot nocturno).
+        # Si no están, Settings igual funciona (carga en la app web con DATA_BACKEND=postgres)
+        # y el error aparece recién al pedir get_credentials().
         self.creds_dict = None
-        self.GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
-        
+        from src.services.secrets_helper import get_setting
+        self.GOOGLE_API_KEY = get_setting("GOOGLE_API_KEY") or get_setting("GEMINI_API_KEY") or None
+
         if os.getenv("GCP_SERVICE_ACCOUNT_JSON"):
             try:
                 self.creds_dict = json.loads(os.getenv("GCP_SERVICE_ACCOUNT_JSON"))
@@ -127,11 +131,9 @@ class Settings:
             except Exception:
                 pass
 
+    def get_credentials(self) -> Credentials:
         if not self.creds_dict:
             raise ValueError("Falta configuración de credenciales (GCP_SERVICE_ACCOUNT_JSON).")
-
-    def get_credentials(self) -> Credentials:
-        # Ya tenemos el diccionario listo, no hace falta json.loads
         return Credentials.from_service_account_info(
             self.creds_dict, 
             scopes=["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]

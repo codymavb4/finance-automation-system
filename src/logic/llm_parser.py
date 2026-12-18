@@ -15,9 +15,15 @@ from src.logic.private_content import parser_rules
 MODELO_POR_DEFECTO = "gemini-3.8-flash"
 
 class LLMTransactionParser:
-    def __init__(self, config):
+    def __init__(self, config, rapido: bool = False):
+        """
+        rapido=True: sin razonamiento extendido (thinking_budget=0). Lo usa la carga
+        en la app web, donde el usuario espera: ~5 s en vez de 1-3 minutos (18/12/2026).
+        El bot nocturno usa el modo normal, que entiende mejor la jerga.
+        """
         self.config = config
         self.api_key = config.GOOGLE_API_KEY
+        self.rapido = rapido
         
         self.client = None
         self.model_name = (os.getenv("GEMINI_MODEL") or "").strip() or MODELO_POR_DEFECTO
@@ -32,7 +38,10 @@ class LLMTransactionParser:
         response = self.client.models.generate_content(
             model=self.model_name,
             contents=prompt,
-            config=types.GenerateContentConfig(response_mime_type="application/json"),
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                thinking_config=types.ThinkingConfig(thinking_budget=0) if self.rapido else None,
+            ),
         )
         return response.text
 

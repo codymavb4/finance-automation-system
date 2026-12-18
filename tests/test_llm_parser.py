@@ -36,8 +36,21 @@ def test_usa_el_cliente_nuevo_y_pide_json(monkeypatch):
     assert out == [{"id": 0, "descripcion": "Super", "amount": 15000}]
     call = fake.models.calls[0]
     assert call["model"] == "gemini-test"
-    assert call["config"] == {"response_mime_type": "application/json"}
+    assert call["config"] == {"response_mime_type": "application/json", "thinking_config": None}
     assert '"texto": "super 15 lucas"' in call["contents"]
+
+
+def test_modo_rapido_apaga_el_razonamiento_y_el_normal_no(monkeypatch):
+    """La carga en la app usa rapido=True (~5 s); el bot, el modo normal."""
+    fake = types.SimpleNamespace(models=FakeModels())
+    monkeypatch.setattr(llm_parser.genai, "Client", lambda api_key: fake)
+    monkeypatch.setattr(llm_parser.types, "GenerateContentConfig", lambda **k: k)
+    monkeypatch.setattr(llm_parser.types, "ThinkingConfig", lambda **k: k)
+    llm_parser.LLMTransactionParser(Config(), rapido=True).parse_batch([{"id": 0, "texto": "x"}])
+    llm_parser.LLMTransactionParser(Config()).parse_batch([{"id": 0, "texto": "x"}])
+    rapida, normal = fake.models.calls
+    assert rapida["config"]["thinking_config"] == {"thinking_budget": 0}
+    assert normal["config"]["thinking_config"] is None
 
 
 def test_sin_api_key_no_llama_a_gemini():

@@ -138,10 +138,31 @@ def alta_por_webapp_configurada() -> bool:
     return bool(get_setting("ALTA_WEBAPP_URL") and get_setting("ALTA_TOKEN"))
 
 
+def alta_solo_en_base() -> bool:
+    """Con DATA_BACKEND=postgres el alta no crea hoja: el cliente carga desde la app web."""
+    from src.data import backend_configurado
+    return backend_configurado() == "postgres"
+
+
+def alta_en_base(nombre_cliente, email_cliente):
+    """Anota al cliente en Supabase, activo y sin hoja. Sin Apps Script ni TEMPLATE_ID."""
+    if not nombre_cliente or "@" not in email_cliente:
+        return {"success": False, "error": "Nombre o email inválido."}
+    try:
+        from src.data import obtener_repositorio
+        obtener_repositorio().agregar_cliente(email_cliente, nombre_cliente, None, "activo")
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+    return {"success": True, "solo_base": True}
+
+
 def alta_cliente(nombre_cliente, email_cliente, template_id=None):
     """
-    Da de alta a un cliente: crea su hoja, la comparte y lo agrega al Registro de Clientes.
+    Da de alta a un cliente.
 
+    Con DATA_BACKEND=postgres: solo lo anota en Supabase (activo, sin hoja).
+
+    Con DATA_BACKEND=sheets: crea su hoja, la comparte y lo agrega al Registro de Clientes.
     - Si ALTA_WEBAPP_URL y ALTA_TOKEN están configurados, lo hace el Apps Script
       apps_script/alta_clientes.gs, que corre con la cuenta del admin (la hoja
       queda en su Drive y usa su cuota).
@@ -150,6 +171,9 @@ def alta_cliente(nombre_cliente, email_cliente, template_id=None):
     """
     email_cliente = (email_cliente or "").strip().lower()
     nombre_cliente = (nombre_cliente or "").strip()
+
+    if alta_solo_en_base():
+        return alta_en_base(nombre_cliente, email_cliente)
 
     if alta_por_webapp_configurada():
         try:

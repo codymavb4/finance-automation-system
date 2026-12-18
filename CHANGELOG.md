@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased] - Phase 3, Step 4 (cut-over to Supabase)
+### Added
+- **Instant entry:** a "Cargar movimiento" box at the top of the dashboard. Each line goes through the same `TransactionProcessor` as the nightly bot and is saved right away through `src/data` with `origen = 'app'`; the dashboard cache is cleared so it shows up at once. Lines starting with `META` update the goal. If the AI cannot process everything, nothing is saved.
+- Fast AI mode for that box (`thinking_budget=0`): ~5 s instead of 1–3 minutes on 2026-12-18. The nightly bot keeps the normal mode.
+
+### Changed
+- The nightly bot runs with `DATA_BACKEND=postgres` and `DATABASE_URL`; it refuses to start without `DATABASE_URL` instead of falling back to Sheets. From Google it only reads and clears each client's draft (`Borrador_Finanzas`) until Step 5. `CLIENTS_REGISTRY_ID` and `TEMPLATE_ID` are no longer passed.
+- With `DATA_BACKEND=postgres`, onboarding in the admin panel only adds the client to Supabase (active, no sheet): no Apps Script, no template copy.
+- `Settings` no longer requires Google credentials to start; they are only needed when the draft sheet is opened.
+- `guardar_movimientos` takes `origen` in both backends (Sheets ignores it).
+
 ## [Unreleased] - Phase 3, Step 3
 ### Added
 - `scripts/migrar_a_supabase.py`: copies clients, movements and goals from Google Sheets to Supabase, one transaction per client. Dry run by default (copies, compares and rolls back); `--aplicar` commits. Compares count, amount totals, asset quantities and the goal between sheet and database; a mismatch rolls that client back. Re-runnable until the cut-over (Step 4): it replaces the client's `migracion` rows and never touches rows loaded directly on the database.

@@ -13,6 +13,7 @@ from src.services.secrets_helper import get_template_id, is_admin
 from src.services.admin_service import (
     alta_cliente,
     alta_por_webapp_configurada,
+    alta_solo_en_base,
     obtener_estado_almacenamiento, 
     listar_archivos_papelera, 
     vaciar_papelera_nuclear
@@ -31,11 +32,20 @@ def render_admin_panel():
     
     # --- 🎛️ PANEL DE CONTROL ---
     st.title("🎛️ Panel de Alta de Clientes")
-    st.markdown("Generador automático de hojas de cálculo a partir de la Plantilla Maestra.")
-    st.info("ℹ️ Usar solo para nuevos clientes. Esto creará una copia en Google Drive y la compartirá.")
+    solo_base = alta_solo_en_base()
+    if solo_base:
+        st.info("ℹ️ El cliente queda activo en la base de datos y carga sus movimientos desde la app. "
+                "No se crea hoja de Google.")
+    else:
+        st.markdown("Generador automático de hojas de cálculo a partir de la Plantilla Maestra.")
+        st.info("ℹ️ Usar solo para nuevos clientes. Esto creará una copia en Google Drive y la compartirá.")
 
     usa_webapp = alta_por_webapp_configurada()
-    if usa_webapp:
+    # La plantilla solo la necesita el plan B (copia con la Service Account)
+    pide_plantilla = not solo_base and not usa_webapp
+    if solo_base:
+        pass
+    elif usa_webapp:
         st.caption("✅ Alta por app web de Apps Script (la hoja queda en tu Drive).")
     else:
         st.caption("⚠️ Sin ALTA_WEBAPP_URL / ALTA_TOKEN: se intenta copiar con la Service Account, "
@@ -50,7 +60,7 @@ def render_admin_panel():
             email = st.text_input("Email GMAIL del Cliente", placeholder="cliente@gmail.com")
 
         template_id_input = None
-        if not usa_webapp:
+        if pide_plantilla:
             # Solo el plan B necesita el ID acá; la app web usa su propia propiedad TEMPLATE_ID.
             default_template = get_template_id()
             if not default_template:
@@ -62,13 +72,16 @@ def render_admin_panel():
     if submitted:
         if not nombre or not email:
             st.warning("⚠️ Por favor completa Nombre y Email.")
-        elif not usa_webapp and not template_id_input:
+        elif pide_plantilla and not template_id_input:
             st.error("⚠️ Debes configurar el ID de la Plantilla Maestra (TEMPLATE_ID).")
         else:
-            with st.spinner(f"⚙️ Creando la hoja de {nombre}... esto toma unos segundos."):
+            with st.spinner(f"⚙️ Dando de alta a {nombre}..."):
                 resultado = alta_cliente(nombre, email, template_id_input)
 
-            if resultado.get("success"):
+            if resultado.get("success") and resultado.get("solo_base"):
+                st.success(f"✅ {nombre} quedó dado de alta. Ya puede crear su cuenta o iniciar sesión "
+                           f"con {email.strip().lower()} y cargar movimientos desde la app.")
+            elif resultado.get("success"):
                 st.balloons()
                 st.success(f"✅ {nombre} quedó dado de alta y agregado al Registro de Clientes.")
                 st.info(f"🔗 Hoja del cliente: {resultado.get('url', '')}")

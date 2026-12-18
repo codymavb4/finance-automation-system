@@ -127,8 +127,9 @@ class RepositorioDatos(ABC):
         """Movimientos como dicts con las claves de COLUMNAS_MOVIMIENTO."""
 
     @abstractmethod
-    def guardar_movimientos(self, cliente: Cliente, filas: List[List[Any]]) -> None:
-        """Agrega movimientos (cada fila en el orden de COLUMNAS_FILA; las columnas extra son opcionales)."""
+    def guardar_movimientos(self, cliente: Cliente, filas: List[List[Any]], origen: str = "bot") -> None:
+        """Agrega movimientos (cada fila en el orden de COLUMNAS_FILA; las columnas extra son opcionales).
+        origen: quién los cargó ("bot" = borrador nocturno, "app" = carga en la app web)."""
 
     # ---------- Metas ----------
     @abstractmethod

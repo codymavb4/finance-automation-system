@@ -1,9 +1,11 @@
 """
 Bot nocturno de EconoTotal (lo corre GitHub Actions todos los días a las 00:00 ART).
 
-Procesa el borrador de TODOS los clientes activos. La lista de clientes sale de
-la capa de datos (DATA_BACKEND): hoy, el Registro de Clientes (CLIENTS_REGISTRY_ID).
-No hay IDs de hojas escritos en el código.
+Procesa el borrador de TODOS los clientes activos que tienen hoja. La lista de
+clientes y lo que se guarda (movimientos y metas) pasan por la capa de datos
+(DATA_BACKEND=postgres: Supabase). De Google solo se lee y limpia el borrador,
+hasta que deje de existir (Paso 5). Los clientes sin hoja cargan desde la app web.
+TEMPLATE_ID es opcional: si está, esa hoja nunca se procesa.
 """
 import os
 import sys
@@ -18,7 +20,8 @@ PAUSA_ENTRE_CLIENTES = 10  # segundos, para no pasar los límites de la API de G
 
 
 def hojas_a_procesar(clientes, template_id):
-    """Clientes activos con hoja, sin repetir hojas y sin la plantilla maestra."""
+    """Clientes activos con hoja, sin repetir hojas y sin la plantilla maestra.
+    Los que no tienen hoja (alta desde la app) no tienen borrador: se saltean."""
     vistos = set()
     for cliente in clientes:
         sheet_id = cliente.sheet_id

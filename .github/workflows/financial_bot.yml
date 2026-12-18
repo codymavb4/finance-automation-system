@@ -27,15 +27,26 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Check DATABASE_URL
+        # Sin la conexión a Supabase el bot no corre (y nunca cae a Google Sheets)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Falta el secret DATABASE_URL (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
       - name: Run Financial Bot
         env:
-          # Aquí inyectamos los secretos de GitHub
+          # Clientes, movimientos y metas: Supabase. De la hoja solo se usa el borrador.
+          DATA_BACKEND: postgres
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # Solo para LEER y limpiar el borrador de cada hoja (hasta el Paso 5)
           GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           # Opcional: cambiar el modelo de Gemini sin tocar código (variable del repo, no secret)
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-          TEMPLATE_ID: ${{ secrets.TEMPLATE_ID }}
-          CLIENTS_REGISTRY_ID: ${{ secrets.CLIENTS_REGISTRY_ID }}
           # Contenido privado del parser (no está en el repo)
           PARSER_RULES: ${{ secrets.PARSER_RULES }}
           KEYWORDS_JSON: ${{ secrets.KEYWORDS_JSON }}

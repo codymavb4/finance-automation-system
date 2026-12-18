@@ -95,7 +95,10 @@ def verificacion_requerida() -> bool:
 @st.cache_resource(show_spinner=False)
 def get_repositorio():
     """Una sola conexión a la capa de datos para toda la app."""
-    try:
+    from src.data import backend_configurado
+    if backend_configurado() == "postgres":
+        return obtener_repositorio()
+    try:  # solo Sheets: [clients] de secrets, para cuando no hay Registro de Clientes
         clientes_legacy = dict(st.secrets.get("clients", {}))
     except Exception:
         clientes_legacy = {}
@@ -124,6 +127,51 @@ def load_data(cliente):
     except Exception as e:
         print(f"Error loading data: {e}")
         return [], []
+
+
+@st.cache_resource(show_spinner=False)
+def get_processor():
+    """El mismo procesador que usa el bot nocturno, en modo rápido (el usuario espera)."""
+    from src.settings import Settings
+    from src.logic.processor import TransactionProcessor
+    return TransactionProcessor(Settings(), rapido=True)
+
+
+def render_carga(cliente):
+    """Carga en el momento: se procesa con la IA y se guarda ya, sin esperar al bot."""
+    from src.logic.carga import cargar_texto
+
+    aviso = st.session_state.pop('aviso_carga', None)
+    if aviso:
+        st.success(aviso)
+
+    with st.form("carga_movimiento", clear_on_submit=True):
+        texto = st.text_area(
+            "✍️ Cargar movimiento",
+            placeholder="Ej: 15000 super coto\nCobré 800000 de sueldo\nMETA: Viaje, 2000000, 2027-06-30",
+            help="Un movimiento por línea. Para una meta, empezá la línea con META.",
+            height=90,
+        )
+        enviado = st.form_submit_button("Guardar", type="primary", width="stretch")
+
+    if enviado and texto.strip():
+        with st.spinner("Procesando con la IA..."):
+            try:
+                res = cargar_texto(get_repositorio(), cliente, texto, get_processor())
+            except Exception as e:
+                st.error(f"❌ No se guardó nada: {e}")
+                return
+        partes = []
+        if res.movimientos:
+            partes.append(f"{res.movimientos} movimiento(s) guardado(s)")
+        if res.meta:
+            partes.append(f"meta '{res.meta.nombre}' actualizada")
+        if res.metas_sin_monto:
+            st.warning("⚠️ No se entendió el monto de la meta. Probá así: META: Viaje, 2000000")
+        if partes:
+            st.session_state['aviso_carga'] = "✅ " + " · ".join(partes) + "."
+            _load_data_cached.clear()  # que el dashboard lo muestre ya, sin esperar los 5 minutos
+            st.rerun()
 
 
 @st.cache_resource(show_spinner=False)
@@ -293,7 +341,7 @@ def render_activation_screen():
     Para acceder a tu **Dashboard Privado** y comenzar a automatizar tus finanzas, necesitas una **Suscripción Activa**.
     
     **¿Qué incluye el Plan Premium?**
-    *   ✅ Hoja de Cálculo Privada de Google (Encriptada).
+    *   ✅ Tus movimientos en una base de datos privada.
     *   ✅ Procesamiento diario con IA (Gemini 2.0).
     *   ✅ Valuación de Activos en Tiempo Real.
     *   ✅ Soporte Prioritario.
@@ -301,7 +349,7 @@ def render_activation_screen():
     **Pasos para activar:**
     1.  Realiza el pago/suscripción.
     2.  Envíanos el comprobante por WhatsApp.
-    3.  Te asignaremos tu Hoja Personal y te avisaremos cuando estés listo.
+    3.  Activamos tu cuenta y te avisamos: cerrá sesión y volvé a entrar.
     """)
     
     import urllib.parse
@@ -387,6 +435,7 @@ def main():
 
     # Header Principal
     st.markdown(render_header(), unsafe_allow_html=True)
+    render_carga(st.session_state['cliente'])
     # Carga de Datos usando el ID de la sesión
     with st.spinner(f"Sincronizando datos de {st.session_state['user_email']}..."):
         try:
@@ -453,7 +502,7 @@ def main():
             """, unsafe_allow_html=True)
             
         elif target <= 1:
-            st.info("🎯 **Meta no configurada.** Puedes definir una en la hoja 'Borrador_Finanzas'.")
+            st.info("🎯 **Meta no configurada.** Cargala arriba empezando con META (ej: META: Viaje, 2000000).")
             
         else:
             st.markdown(rf"🎯 Meta: {nombre_meta} | \${capital_actual:,.0f} / <span style='background-color:rgba(0, 200, 83, 0.2); color:#00c853; padding:2px 6px; border-radius:4px;'>\${target:,.0f}</span>", unsafe_allow_html=True)

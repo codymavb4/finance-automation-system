@@ -60,10 +60,10 @@ class ErrorProcesamiento(Exception):
 
 
 class TransactionProcessor:
-    def __init__(self, config):
+    def __init__(self, config, rapido: bool = False):
         self.config = config
         self.tz = config.TIMEZONE
-        self.llm_parser = LLMTransactionParser(config)
+        self.llm_parser = LLMTransactionParser(config, rapido=rapido)
         self.dolar_service = DolarMarketService()
 
     # ---------- Fechas ----------
