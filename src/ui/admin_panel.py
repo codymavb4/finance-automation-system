@@ -53,6 +53,104 @@ def render_salud_ia():
     st.dataframe(pd.DataFrame(filas), width="stretch", hide_index=True)
 
 
+def render_diccionario():
+    """Paso 6: diccionario de jerga. En modo sombra, cuánto hubiera acertado contra la IA."""
+    from src.data import obtener_repositorio
+    from src.logic import jerga
+    from src.logic.formato import escapar_markdown, porcentaje
+    from src.services.secrets_helper import get_setting
+
+    modo = jerga.modo_diccionario(get_setting("DICCIONARIO_MODO"))
+    st.header("📖 Diccionario de jerga")
+    st.caption("Modo **sombra**: todo va a la IA; el diccionario aprende y se compara con ella."
+               if modo == "sombra" else "Modo **activo**: lo conocido se resuelve sin llamar a la IA.")
+    repo = obtener_repositorio()
+    try:
+        cifras = jerga.cifras_panel(repo.resumen_jerga())
+        entradas = repo.listar_jerga()
+        para_compartir = repo.jerga_para_compartir()
+    except Exception as e:
+        st.error(f"No se pudo leer el diccionario: {type(e).__name__}")
+        return
+
+    def pct(valor):
+        return "—" if valor is None else porcentaje(valor, 1)
+
+    for etiqueta, clave in (("Últimos 7 días", "7d"), ("Total", "total")):
+        c = cifras[clave]
+        st.markdown(f"**{etiqueta}**")
+        col1, col2, col3 = st.columns(3)
+        col1.metric("Hubiera acertado (sombra)", f"{c['aciertos']} de {c['aciertos'] + c['fallos']}",
+                    delta=pct(c["acierto_pct"]) if c["acierto_pct"] is not None else None,
+                    delta_color="off", delta_arrow="off",
+                    help="Movimientos con concepto conocido: el diccionario daba la misma categoría, tipo y monto que la IA.")
+        col2.metric("Resueltos sin IA (activo)", c["resueltos_sin_ia"],
+                    delta=pct(c["resueltos_pct"]) if c["resueltos_pct"] is not None else None,
+                    delta_color="off", delta_arrow="off")
+        col3.metric("Llamadas a la IA ahorradas", c["llamadas_evitadas"],
+                    help="Cargas en las que no hizo falta llamar a la IA.")
+
+    if para_compartir:
+        st.subheader("Para compartir (3 usuarios o más)")
+        for c in para_compartir:
+            col_t, col_b = st.columns([3, 1])
+            col_t.markdown(f"**{escapar_markdown(c['concepto'])}** → {escapar_markdown(c['categoria'])} · "
+                           f"{c['tipo']} ({c['usuarios']} usuarios)")
+            if col_b.button("Compartir", key=f"jerga_compartir_{c['concepto']}_{c['categoria']}_{c['tipo']}"):
+                ok = repo.compartir_jerga(c["concepto"], c["categoria"], c["tipo"])
+                st.success("Compartida.") if ok else st.warning("Ya no cumple el mínimo de usuarios.")
+                st.rerun()
+
+    if not entradas:
+        st.caption("Todavía no aprendió ninguna palabra.")
+        return
+    tabla = pd.DataFrame([{
+        "Concepto": e["concepto"], "Categoría": e["categoria"], "Tipo": e["tipo"],
+        "Estado": jerga.ESTADOS.get(e["estado"], e["estado"]), "Coincidencias": e["observaciones"],
+        "Usos": e["usos"], "Último uso": e["ultimo_uso"].strftime("%d/%m/%y") if e["ultimo_uso"] else "—",
+        "Alcance": _alcance(e),
+        "IA respondió": e["conflicto"] or "",
+    } for e in entradas])
+    estados = st.multiselect("Estado", list(jerga.ESTADOS.values()), default=list(jerga.ESTADOS.values()),
+                             key="jerga_estados")
+    st.dataframe(tabla[tabla["Estado"].isin(estados)], width="stretch", hide_index=True)
+
+    # Acciones sobre una entrada (cada una pide confirmar)
+    opciones = {f"{e['concepto']} · {_alcance(e)} "
+                f"({jerga.ESTADOS.get(e['estado'])})": e for e in entradas}
+    elegida = st.selectbox("Entrada", list(opciones), key="jerga_entrada")
+    e = opciones[elegida]
+    accion = st.radio("Acción", ["Resolver (dejarla activa)", "Bloquear", "Borrar"], horizontal=True, key="jerga_accion")
+    categoria, tipo = e["categoria"], e["tipo"]
+    if accion.startswith("Resolver"):
+        cats = sorted(jerga.categorias_autorizadas(_config()))
+        categoria = st.selectbox("Categoría", cats, index=cats.index(categoria) if categoria in cats else 0,
+                                 key="jerga_categoria")
+        tipo = st.radio("Tipo", list(jerga.TIPOS), index=list(jerga.TIPOS).index(tipo), horizontal=True, key="jerga_tipo")
+    confirmar = st.checkbox(f"Confirmo: {accion.split(' (')[0].lower()} \"{e['concepto']}\"", key="jerga_confirmar")
+    if st.button("Aplicar", disabled=not confirmar, key="jerga_aplicar"):
+        if accion == "Borrar":
+            repo.borrar_jerga(e["id"])
+        elif accion == "Bloquear":
+            repo.bloquear_jerga(e["id"])
+        else:
+            repo.resolver_jerga(e["id"], categoria, tipo)
+        st.success("Listo.")
+        st.rerun()
+
+
+def _alcance(entrada) -> str:
+    """Nombre visible del usuario (nunca el email), o "Compartida"."""
+    if entrada["usuario_id"] is None:
+        return "Compartida"
+    return entrada["usuario"] or f"Usuario {entrada['usuario_id']}"
+
+
+def _config():
+    from src.settings import Settings
+    return Settings()
+
+
 def render_admin_panel():
     # --- 🔒 SEGURIDAD: segunda verificación (además de la de web_app.py) ---
     if not is_admin(st.session_state.get('user_email')):
@@ -123,6 +221,9 @@ def render_admin_panel():
 
     st.divider()
     render_salud_ia()
+
+    st.divider()
+    render_diccionario()
 
     st.divider()
     st.header("🛠️ Mantenimiento del Sistema")
