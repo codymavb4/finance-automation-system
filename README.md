@@ -60,20 +60,31 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 
 **Fase 3 — Base de datos, API y app web 🔄 (en curso)**
 
-Hoy cada cliente es una hoja de Google Sheets y el bot procesa los movimientos una vez por día. El objetivo es pasar a una base de datos real, con carga en el momento desde una app propia.
+El objetivo es pasar de una hoja de Google por cliente, procesada una vez por día, a una base de datos real con carga en el momento desde una app propia.
 
-- [x] Proyecto en Supabase (PostgreSQL)
-- [x] Tablas con seguridad por fila: cada usuario solo puede leer y modificar sus propios datos ([`db/schema.sql`](db/schema.sql))
-- [x] Capa de acceso a datos: la misma app funciona sobre Sheets o sobre Postgres según una variable, sin romper nada
-- [x] Migración de las hojas actuales a la base, comparando cantidades y totales por cliente ([`scripts/migrar_a_supabase.py`](scripts/migrar_a_supabase.py))
-- [ ] Corte: la app y el bot pasan a usar la base (las hojas quedan unas semanas de respaldo)
-- [x] Cada activo con su símbolo (AAPL, BTC) y sus unidades reales; las ventas restan de la tenencia a costo promedio
-- [ ] Precio real de CEDEARs y cripto por símbolo, con fuente y hora visibles
-- [ ] API con FastAPI: cada movimiento se procesa y se guarda al instante, con la cotización de ese momento
-- [ ] App web en React, pensada primero para el celular: carga tipo chat, dashboard con gráficos nuevos, historial con filtros y exportación a CSV o Excel, patrimonio, metas y panel de admin
-- [ ] Feedback de beta testers: "¿Te está gustando?", bandeja de sugerencias y errores, botón "No es lo que quise decir" en cada movimiento y aviso cuando se implementa una sugerencia
-- [ ] Publicación de la API y de la app nueva
-- [ ] Limpieza: sin Apps Script, plantillas ni Registro de Clientes en hojas
+> 📍 **Dónde estamos (18/12/2026):** Paso 4, el corte. El código ya está publicado: la app web y el bot leen y guardan en la base, y los movimientos se pueden cargar desde la app y se ven al instante. Falta volver a copiar las hojas a la base (lo que el bot cargó desde el 14/12) y activar la conexión del bot. Lo siguiente es el Paso 4b, antes de la demo del 24/12.
+
+- [x] **Paso 1 — Base de datos:** proyecto en Supabase (PostgreSQL), con tablas con seguridad por fila: cada usuario solo puede leer y modificar sus propios datos ([`db/schema.sql`](db/schema.sql))
+- [x] **Paso 2 — Capa de acceso a datos:** la misma app funciona sobre Sheets o sobre Postgres según una variable, sin romper nada. Cada activo con su símbolo (AAPL, BTC) y sus unidades reales; las ventas restan de la tenencia a costo promedio
+- [x] **Paso 3 — Migración** de las hojas a la base, comparando cantidades y totales por cliente ([`scripts/migrar_a_supabase.py`](scripts/migrar_a_supabase.py))
+- [ ] **Paso 4 — Corte** 🔄
+  - [x] La app web lee y guarda en la base
+  - [x] Carga en el momento desde el dashboard: escribís el gasto y lo ves al instante
+  - [x] Alta de clientes directo en la base, sin crear una hoja
+  - [x] El bot nocturno guarda en la base; de la hoja solo lee el borrador
+  - [ ] Copiar a la base lo cargado en las hojas desde la migración y activar la conexión del bot
+- [ ] **Paso 4b — Confiabilidad de la IA** ⏰ *antes del 24/12*
+  - [ ] Tiempo máximo de espera por llamada y un reintento
+  - [ ] Cadena de modelos de respaldo (Gemini, Groq, OpenRouter, Cerebras): si uno tarda o falla, pasa al siguiente. Cambiar de modelo es editar una lista, no el código
+  - [ ] Medición de cada llamada (modelo, tiempo, errores, respuesta válida) y aviso en el panel de admin cuando un modelo empeora
+- [ ] **Paso 5 — API con FastAPI:** cada movimiento se procesa y se guarda al instante, con la cotización de ese momento. El borrador de Google Sheets deja de existir y el acceso a la base pasa a un rol limitado que respeta la seguridad por fila
+- [ ] **Paso 6 — Diccionario de jerga que aprende:** EconoTotal reconoce al instante las expresiones que ya conoce y aprende las nuevas. Lo aprendido se revisa antes de usarse para todos los usuarios
+- [ ] **Paso 7 — Precio real de CEDEARs y cripto** por símbolo, con fuente y hora visibles
+- [ ] **Paso 8 — App web en React y beta**
+  - [ ] Pensada primero para el celular: carga tipo chat, dashboard con gráficos nuevos, historial con filtros y exportación a CSV o Excel, patrimonio, metas y panel de admin
+  - [ ] Feedback de beta testers: "¿Te está gustando?", bandeja de sugerencias y errores, botón "No es lo que quise decir" en cada movimiento y aviso cuando se implementa una sugerencia
+  - [ ] Publicación de la API y de la app nueva
+- [ ] **Paso 9 — Limpieza:** sin Apps Script, plantillas, Registro de Clientes ni credenciales de Google. Las hojas quedan como respaldo de solo lectura y después se archivan
 
 **Fase 2 — Mostrarlo y beta pública** *(después de la Fase 3)*
 - [ ] Cuenta demo con datos ficticios, capturas y GIF en este README
