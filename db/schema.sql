@@ -163,7 +163,9 @@ create table llamadas_ia (
     duracion_ms   integer not null,
     ok            boolean not null,            -- respondió a tiempo y con JSON válido
     json_valido   boolean,                     -- NULL si no llegó respuesta
-    error         text                         -- causa corta (sin datos del usuario)
+    error         text,                        -- causa corta (sin datos del usuario)
+    conexion_ms   integer check (conexion_ms  >= 0),  -- DNS + TCP + TLS; NULL: no se midió
+    respuesta_ms  integer check (respuesta_ms >= 0)   -- desde conectado hasta el último byte
 );
 comment on table llamadas_ia is
     'Una fila por intento de llamada a un modelo de IA. Sin textos del usuario: solo tiempos y resultados.';

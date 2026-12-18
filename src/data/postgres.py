@@ -220,16 +220,18 @@ class RepositorioPostgres(RepositorioDatos):
                         "values (%s, %s, %s, %s)", (usuario_id, meta.nombre, meta.monto, fecha))
 
     # ---------- Medición de la IA (Paso 4b) ----------
-    CAMPOS_LLAMADA = ("proveedor", "modelo", "modo", "tarea", "intento", "duracion_ms", "ok", "json_valido", "error")
+    CAMPOS_LLAMADA = ("proveedor", "modelo", "modo", "tarea", "intento", "duracion_ms", "ok", "json_valido", "error",
+                      "conexion_ms", "respuesta_ms")
 
     def registrar_llamada_ia(self, datos: Dict[str, Any]) -> None:
         valores = {c: datos.get(c) for c in self.CAMPOS_LLAMADA}
         valores["intento"] = valores["intento"] or 1
         with self._tx() as cur:
             cur.execute(
-                "insert into llamadas_ia (proveedor, modelo, modo, tarea, intento, duracion_ms, ok, json_valido, error) "
+                "insert into llamadas_ia (proveedor, modelo, modo, tarea, intento, duracion_ms, ok, json_valido, error, "
+                "conexion_ms, respuesta_ms) "
                 "values (%(proveedor)s, %(modelo)s, %(modo)s, %(tarea)s, %(intento)s, %(duracion_ms)s, %(ok)s, "
-                "%(json_valido)s, %(error)s)", valores)
+                "%(json_valido)s, %(error)s, %(conexion_ms)s, %(respuesta_ms)s)", valores)
 
     def resumen_llamadas_ia(self) -> List[Dict[str, Any]]:
         with self._tx() as cur:

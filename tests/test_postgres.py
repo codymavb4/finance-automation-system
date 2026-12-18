@@ -201,3 +201,16 @@ def test_medicion_de_la_ia_y_resumen_por_modelo(repo):
     hoy, antes = resumen["ultimas_24h"], resumen["previos_7d"]
     assert (hoy["llamadas"], hoy["errores"], hoy["json_invalido"], hoy["mediana_ms"]) == (2, 1, 1, 3000)
     assert (antes["llamadas"], antes["errores"]) == (1, 0)
+
+
+@db
+def test_medicion_guarda_conexion_y_respuesta_por_separado(repo):
+    """Ajuste 4b: duración de la conexión y de la respuesta; vacías si no se midieron."""
+    base = dict(proveedor="prueba", modelo="m-fases", modo="app", tarea="movimientos", intento=1, ok=True)
+    repo.registrar_llamada_ia({**base, "duracion_ms": 4600, "conexion_ms": 1200, "respuesta_ms": 3400})
+    repo.registrar_llamada_ia({**base, "duracion_ms": 12000, "ok": False, "error": "tiempo agotado"})  # sin fases
+    with repo._tx() as cur:
+        cur.execute("select duracion_ms, conexion_ms, respuesta_ms from llamadas_ia "
+                    "where modelo = 'm-fases' order by duracion_ms")
+        filas = [tuple(f.values()) if isinstance(f, dict) else tuple(f) for f in cur.fetchall()]
+    assert filas == [(4600, 1200, 3400), (12000, None, None)]
