@@ -197,6 +197,22 @@ def render_carga(cliente):
             st.rerun()
 
 
+# Gráficos: que se lean en un celular (leyenda horizontal, sin barra de herramientas, altura fija)
+CONFIG_GRAFICO = {"displayModeBar": False}
+
+
+def estilo_grafico(fig, leyenda_abajo: bool = True):
+    fig.update_layout(
+        height=380,
+        margin=dict(l=8, r=8, t=48, b=8),
+        title_font_size=16,
+        separators=",.",  # 1,5M y 1.500.000, al estilo argentino
+        legend=dict(orientation="h", xanchor="center", x=0.5, title_text="",
+                    **({"yanchor": "top", "y": -0.05} if leyenda_abajo else {"yanchor": "bottom", "y": 1.0})),
+    )
+    return fig
+
+
 @st.cache_resource(show_spinner=False)
 def get_dolar_service():
     """Una sola instancia compartida: su caché interna (1 h) evita llamar a DolarApi en cada clic."""
@@ -549,7 +565,8 @@ def main():
             dist_df = analytics.get_expense_distribution()
             if not dist_df.empty:
                 fig_pie = px.pie(dist_df, values='Monto', names='Categoría', title="Distribución de Gastos", hole=0.4)
-                st.plotly_chart(fig_pie, width="stretch")
+                fig_pie.update_traces(textposition="inside", textinfo="percent")
+                st.plotly_chart(estilo_grafico(fig_pie), width="stretch", config=CONFIG_GRAFICO)
         with c_chart2:
             evo_df = analytics.get_monthly_evolution_table()
             if not evo_df.empty:
@@ -557,8 +574,9 @@ def main():
                 fig_bar = px.bar(evo_melt, x='Mes', y='Monto', color='Tipo', barmode='group', title="Evolución Mensual",
                                  color_discrete_map={'Ingresos': '#00CC96', 'Gastos': '#EF553B'})
                 # Fix: Force categorical axis to prevent awkward time scaling with single points
-                fig_bar.update_xaxes(type='category')
-                st.plotly_chart(fig_bar, width="stretch")
+                fig_bar.update_xaxes(type='category', title_text="")
+                fig_bar.update_yaxes(title_text="", tickprefix="$ ")
+                st.plotly_chart(estilo_grafico(fig_bar, leyenda_abajo=False), width="stretch", config=CONFIG_GRAFICO)
 
     with tab2:
         c_tbl1, c_tbl2 = st.columns([1, 2])
