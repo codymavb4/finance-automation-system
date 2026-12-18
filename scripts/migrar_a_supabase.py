@@ -4,6 +4,7 @@ Fase 3, Paso 3: copia clientes, movimientos y metas de Google Sheets a Supabase.
 Uso (desde la raíz del repo, con DATABASE_URL y las credenciales de Google en el .env):
     python scripts/migrar_a_supabase.py             # SIMULACIÓN: copia, compara y deshace todo
     python scripts/migrar_a_supabase.py --aplicar   # copia, compara y confirma
+    ... --excluir a@x.com --excluir b@x.com         # no lee su hoja ni toca su usuario en la base
 
 Cómo trabaja, cliente por cliente y en una transacción por cliente:
   1. Lee del Registro de Clientes a TODOS (activos y pausados). Las filas sin email
@@ -144,6 +145,17 @@ def meta_igual(a: Optional[Meta], b: Optional[Meta]) -> bool:
     return a.nombre == b.nombre and round(float(a.monto), 2) == round(float(b.monto), 2) and fecha(a) == fecha(b)
 
 
+def excluido(fila_registro: Dict[str, str], excluidos) -> bool:
+    """El email de la fila está en la lista de excluidos (sin importar mayúsculas ni espacios)."""
+    email = (fila_registro.get("email") or "").strip().lower()
+    return bool(email) and email in {(e or "").strip().lower() for e in excluidos}
+
+
+def ocultar_email(email: str) -> str:
+    usuario, _, dominio = (email or "").partition("@")
+    return f"{usuario[:3]}***@{dominio}" if dominio else "***"
+
+
 # ---------- Migración de un cliente (dentro de su transacción) ----------
 def migrar_cliente(repo_pg, fila_registro: Dict[str, str], movimientos: List[Dict[str, Any]],
                    meta: Optional[Meta]) -> Dict[str, Any]:
@@ -193,6 +205,8 @@ def migrar_cliente(repo_pg, fila_registro: Dict[str, str], movimientos: List[Dic
 def main() -> int:
     parser = argparse.ArgumentParser(description="Copia las hojas de Google a Supabase (Fase 3, Paso 3).")
     parser.add_argument("--aplicar", action="store_true", help="confirmar los cambios (sin esto, es una simulación)")
+    parser.add_argument("--excluir", action="append", default=[], metavar="EMAIL",
+                        help="cliente que NO se migra: no se lee su hoja ni se toca su usuario en la base (repetible)")
     args = parser.parse_args()
 
     import psycopg
@@ -218,11 +232,15 @@ def main() -> int:
         print("[ERROR] Falta DATABASE_URL en el .env.")
         return 1
 
-    ok, con_error, omitidos = 0, 0, 0
+    ok, con_error, omitidos, excluidos = 0, 0, 0, 0
     with psycopg.connect(dsn, connect_timeout=20) as conn:
         repo_pg = RepositorioPostgres(conexion=conn)
         for i, fila in enumerate(filas_registro):
             etiqueta = fila.get("nombre") or fila.get("email") or fila["sheet_id"][:10]
+            if excluido(fila, args.excluir):
+                excluidos += 1
+                print(f"[EXCLUIDO] {etiqueta} ({ocultar_email(fila['email'])}): no se lee su hoja ni se toca la base.")
+                continue
             if not fila.get("email"):
                 omitidos += 1
                 print(f"[OMITIDO] {etiqueta} ({fila['sheet_id'][:10]}***): sin email en el Registro. "
@@ -248,7 +266,8 @@ def main() -> int:
             for nota in r["notas"]:
                 print(f"       corregido {nota}")
 
-    print(f"\n>>> {modo} terminada. Coinciden: {ok} · Con error: {con_error} · Omitidos: {omitidos}")
+    print(f"\n>>> {modo} terminada. Coinciden: {ok} · Con error: {con_error} · Omitidos: {omitidos} · "
+          f"Excluidos: {excluidos}")
     if not args.aplicar and ok:
         print(">>> Todo se deshizo. Si está bien, corré de nuevo con --aplicar.")
     return 1 if con_error else 0

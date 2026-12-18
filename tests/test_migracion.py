@@ -109,3 +109,17 @@ def test_no_pisa_movimientos_cargados_sobre_la_base(repo):  # noqa: F811
                              origen="app")
     with pytest.raises(mig.MigracionInvalida, match="no se pisa"):
         mig.migrar_cliente(repo, REGISTRO, MOVS, None)
+
+
+# ---------- Exclusión de clientes (--excluir) ----------
+def test_excluido_sin_importar_mayusculas_ni_espacios():
+    from scripts.migrar_a_supabase import excluido
+    assert excluido({"email": " Cliente@Gmail.com "}, ["cliente@gmail.com"])
+    assert not excluido({"email": "otro@gmail.com"}, ["cliente@gmail.com"])
+    assert not excluido({"email": ""}, [""])  # una fila sin email no se confunde con un excluido vacío
+
+
+def test_email_oculto_en_el_log():
+    from scripts.migrar_a_supabase import ocultar_email
+    assert ocultar_email("cliente@gmail.com") == "cli***@gmail.com"
+    assert ocultar_email("") == "***"
