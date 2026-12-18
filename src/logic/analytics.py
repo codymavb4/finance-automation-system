@@ -212,4 +212,6 @@ class FinancialAnalytics:
     def get_recent_transactions(self, n: int = 100) -> pd.DataFrame:
         if self.df.empty:
             return pd.DataFrame()
-        return self.df.sort_values('Fecha_Movimiento', ascending=False).head(n)
+        # Más nuevo primero; dentro del mismo día, el último cargado arriba (el recién guardado se ve primero)
+        columnas = [c for c in ('Fecha_Movimiento', 'Fecha_Registro') if c in self.df.columns]
+        return self.df.sort_values(columnas, ascending=False, kind="stable").head(n)

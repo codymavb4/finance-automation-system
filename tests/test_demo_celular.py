@@ -67,3 +67,19 @@ def test_varios_movimientos_y_meta_en_lista_corta():
 
 def test_sin_nada_guardado_no_hay_aviso():
     assert mensaje_carga(ResultadoCarga()) == ""
+
+
+# ---------- Historial (punto 6) ----------
+def test_historial_mas_nuevo_primero_y_en_el_mismo_dia_el_ultimo_cargado():
+    from src.logic.analytics import FinancialAnalytics
+
+    def mov(desc, fecha, cargado):
+        return {"Fecha_Registro": cargado, "Fecha_Movimiento": fecha, "Descripción": desc, "Categoría": "Varios",
+                "Monto": "-1000", "Mes_Año": fecha[:7], "Tipo_Activo": "", "Cantidad_Activo": "",
+                "Cotizacion_Compra": "", "Simbolo": ""}
+    datos = [mov("viejo", "2026-12-10", "2026-12-10 09:00:00"),
+             mov("hoy temprano", "2026-12-18", "2026-12-18 09:00:00"),
+             mov("recién cargado", "2026-12-18", "2026-12-18 14:30:00"),
+             mov("hoy mediodía", "2026-12-18", "2026-12-18 12:00:00")]
+    orden = FinancialAnalytics(datos).get_recent_transactions(10)["Descripción"].tolist()
+    assert orden == ["recién cargado", "hoy mediodía", "hoy temprano", "viejo"]

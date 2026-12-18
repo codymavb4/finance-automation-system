@@ -611,17 +611,29 @@ def main():
             )
 
     with tab3:
-        st.subheader("Historial Completo")
+        st.subheader("Historial")
         raw_tx = analytics.get_recent_transactions(500)
-        st.dataframe(
-            raw_tx.style.format({"Monto": lambda x: f"-${abs(x):.2f}" if x < 0 else f"${x:.2f}"}), 
-            width="stretch", 
-            hide_index=True,
-            column_config={
-                "Monto": st.column_config.NumberColumn(label="Monto"),
-                "Fecha_Movimiento": st.column_config.DateColumn(format="DD/MM/YYYY")
-            }
-        )
+        if raw_tx.empty:
+            st.info("Todavía no hay movimientos.")
+        else:
+            # Lo que importa primero (en el celular entra sin deslizar); el resto, a la derecha
+            principales = ["Fecha_Movimiento", "Descripción", "Monto", "Categoría"]
+            extra = [c for c in ("Tipo_Activo", "Simbolo", "Cantidad_Activo") if c in raw_tx.columns]
+            tabla = raw_tx[principales + extra].copy()
+            tabla["Monto"] = tabla["Monto"].map(pesos)
+            st.dataframe(
+                tabla,
+                width="stretch",
+                hide_index=True,
+                column_config={
+                    "Fecha_Movimiento": st.column_config.DateColumn("Fecha", format="DD/MM/YY", width="small"),
+                    "Descripción": st.column_config.TextColumn("Descripción", width="medium"),
+                    "Monto": st.column_config.TextColumn("Monto", width="small"),
+                    "Tipo_Activo": st.column_config.TextColumn("Activo"),
+                    "Simbolo": st.column_config.TextColumn("Símbolo"),
+                    "Cantidad_Activo": st.column_config.TextColumn("Cantidad"),
+                },
+            )
     
     with tab4:
         st.subheader("Gestión de Patrimonio e Inversiones")
