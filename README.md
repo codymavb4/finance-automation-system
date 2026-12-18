@@ -80,6 +80,7 @@ El objetivo es pasar de una hoja de Google por cliente, procesada una vez por d�
 - [ ] **Paso 5 — API con FastAPI:** cada movimiento se procesa y se guarda al instante, con la cotización de ese momento. El borrador de Google Sheets deja de existir y el acceso a la base pasa a un rol limitado que respeta la seguridad por fila
 - [ ] **Paso 6 — Diccionario de jerga que aprende:** EconoTotal reconoce al instante las expresiones que ya conoce y aprende las nuevas. Lo aprendido se revisa antes de usarse para todos los usuarios
 - [ ] **Paso 7 — Precio real de CEDEARs y cripto** por símbolo, con fuente y hora visibles
+  - [ ] Pendiente (después del 24/12): si se carga una compra sin monto ("compré 0.01 BTC"), completarlo con el precio de ese momento y avisarlo en la confirmación
 - [ ] **Paso 8 — App web en React y beta**
   - [ ] Pensada primero para el celular: carga tipo chat, dashboard con gráficos nuevos, historial con filtros y exportación a CSV o Excel, patrimonio, metas y panel de admin
   - [ ] Feedback de beta testers: "¿Te está gustando?", bandeja de sugerencias y errores, botón "No es lo que quise decir" en cada movimiento y aviso cuando se implementa una sugerencia
