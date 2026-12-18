@@ -103,21 +103,43 @@ def calcular_tenencias(movimientos: Iterable[Dict[str, Any]]) -> List[Tenencia]:
             if t.incompleta or abs(t.cantidad) > _CERO or t.costo > _CERO]
 
 
-def valuar(tenencias: Iterable[Tenencia], dolar_srv) -> List[Valuacion]:
+def claves_de_precio(tenencias: Iterable[Tenencia]) -> List[Tuple[str, str]]:
+    """(clase, símbolo) de los CEDEARs y cripto que se pueden cotizar (para ServicioPrecios.precios)."""
+    return sorted({(t.tipo_activo, t.simbolo) for t in tenencias if t.por_simbolo and t.simbolo and not t.incompleta})
+
+
+def hora_argentina(momento) -> str:
+    """datetime (UTC o con zona) -> "18/12 15:30" en hora de Argentina."""
+    from datetime import timedelta, timezone
+    return momento.astimezone(timezone(timedelta(hours=-3))).strftime("%d/%m %H:%M")
+
+
+def valuar(tenencias: Iterable[Tenencia], dolar_srv, precios=None) -> List[Valuacion]:
     """
     Valor actual de cada tenencia.
       - Dólares: cantidad x cotización de "compra" (lo que te darían si vendés hoy), de DolarApi.
-      - CEDEARs y cripto: todavía sin fuente de precio por símbolo (llega en el Paso 5): al costo.
+      - CEDEARs y cripto: cantidad x precio de `precios` (ResultadoPrecios de src/services/precios.py,
+        pedido antes: esta función no sale a la red). Sin precio: al costo, con la nota de por qué.
     """
     resultado = []
     for t in tenencias:
         if t.por_simbolo:
+            cot = precios.de(t.tipo_activo, t.simbolo) if (precios is not None and t.simbolo) else None
             if not t.simbolo:
                 nota = "Falta el símbolo: cargalo de nuevo diciendo cuál es (ej. \"10 cedears de Apple\")"
             elif t.incompleta:
                 nota = "Falta la cantidad de unidades de alguna operación"
+            elif cot is not None:
+                fuente = f"{cot.fuente}, {cot.punta}, {hora_argentina(cot.hora)}"
+                if cot.guardada:
+                    fuente = f"Último precio conocido: {fuente}"
+                resultado.append(Valuacion(t, valor=t.cantidad * cot.precio, precio=cot.precio, fuente=fuente))
+                continue
+            elif precios is not None and precios.motivos.get((t.tipo_activo, t.simbolo)) == "desconocido":
+                clase = "CEDEAR" if t.tipo_activo == "CEDEAR" else "cripto"
+                nota = f"No encontramos {t.simbolo} como {clase}: revisá el símbolo"
             else:
-                nota = "Todavía sin cotización por símbolo"
+                nota = "Sin cotización en este momento"
             resultado.append(Valuacion(t, valor=t.costo, nota=nota))
             continue
 
