@@ -671,12 +671,11 @@ def main():
             )
 
             # Valor de los dólares al tipo de cambio oficial
-            rate_oficial = dolar_srv.get_official_sell()
-            usd = patrimonio.dolares_en_mano(tenencias)
+            usd, oficial_compra, en_pesos = patrimonio.dolares_al_oficial(tenencias, dolar_srv)
             col_w3.metric(
-                "Tus dólares al oficial", pesos(usd * rate_oficial),
-                delta=f"{dolares(usd)} × {pesos(rate_oficial)}", delta_color="off", delta_arrow="off",
-                help="Solo los dólares que tenés (sin CEDEARs ni cripto), pasados a pesos al oficial venta.",
+                "Tus dólares al oficial", pesos(en_pesos),
+                delta=f"{dolares(usd)} × {pesos(oficial_compra)}", delta_color="off", delta_arrow="off",
+                help="Solo los dólares que tenés (sin CEDEARs ni cripto), a lo que te dan si los vendés al oficial (compra).",
             )
 
             if al_costo:

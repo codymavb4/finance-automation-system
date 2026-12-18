@@ -33,3 +33,13 @@ def test_tabla_de_la_cuenta_de_prueba():
     cedear = next(f for f in filas if f[0] != "Dolar Oficial")
     assert cedear[1:] == ["10", "—", "$ 150.000", "—"]                            # sin cotización: rayas
     assert len(notas) == 1 and notas[0].startswith(cedear[0] + ": ")              # la nota va debajo
+
+
+def test_tus_dolares_al_oficial_usa_la_compra_como_la_tabla():
+    movs = [mov("Dolar Oficial", "26.66666667", "-40000"), mov("CEDEAR", "10", "-150000", "AAPL")]
+    tenencias = patrimonio.calcular_tenencias(movs)
+    srv = Dolar()
+    usd, cotizacion, en_pesos = patrimonio.dolares_al_oficial(tenencias, srv)
+    assert (round(usd, 2), cotizacion, round(en_pesos)) == (26.67, 1600, 42667)   # compra, no venta (1650)
+    fila_dolar = next(v for v in patrimonio.valuar(tenencias, srv) if v.tenencia.nombre == "Dolar Oficial")
+    assert round(fila_dolar.valor) == round(en_pesos)                              # tarjeta y tabla, mismo número

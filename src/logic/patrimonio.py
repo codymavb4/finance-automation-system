@@ -139,6 +139,14 @@ def dolares_en_mano(tenencias: Iterable[Tenencia]) -> float:
     return sum(t.cantidad for t in tenencias if not t.por_simbolo and not t.incompleta)
 
 
+def dolares_al_oficial(tenencias: Iterable[Tenencia], dolar_srv) -> Tuple[float, float, float]:
+    """(US$ que tenés, oficial compra, pesos). Compra: es lo que te dan si los vendés,
+    la misma cotización con la que valuar() pone precio a los dólares oficiales en la tabla."""
+    usd = dolares_en_mano(tenencias)
+    cotizacion = dolar_srv.get_rate("oficial", "compra")
+    return usd, cotizacion, usd * cotizacion
+
+
 def _numero(valor: Any) -> Optional[float]:
     try:
         return numero_de_celda(valor)

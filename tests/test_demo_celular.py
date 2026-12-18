@@ -109,9 +109,6 @@ def test_dolares(valor, esperado):
     assert plano(dolares(valor)) == esperado
 
 
-def test_tus_dolares_al_oficial():
-    """La cuenta de la tarjeta: los dólares que tenés por el oficial venta."""
-    assert round(26.66666667 * 1650) == 44000
 
 
 # ---------- Plazo de la meta ----------
