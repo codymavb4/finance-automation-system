@@ -541,7 +541,7 @@ def main():
     st.markdown("---")
 
     # --- PESTAÑAS PRINCIPALES ---
-    tab1, tab2, tab3, tab4 = st.tabs(["📊 Análisis Visual", "📋 Tablas de Control", "📝 Historial Transacciones", "💎 Patrimonio"])
+    tab1, tab2, tab3, tab4 = st.tabs(["📊 Gráficos", "📋 Tablas", "📝 Historial", "💎 Patrimonio"])  # cortos: entran en el celular
 
     with tab1:
         c_chart1, c_chart2 = st.columns(2)
