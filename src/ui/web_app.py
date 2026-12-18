@@ -17,6 +17,7 @@ from src.services.authentication import FirebaseAuth
 from src.services.secrets_helper import is_admin, get_setting
 from src.data import obtener_repositorio
 from src.data.base import meta_como_filas
+from src.logic.carga import cargar_texto, mensaje_carga
 
 # --- CONFIGURACIÓN DE PÁGINA ---
 st.set_page_config(
@@ -140,7 +141,6 @@ def get_processor():
 
 def render_carga(cliente):
     """Carga en el momento: se procesa con la IA y se guarda ya, sin esperar al bot."""
-    from src.logic.carga import cargar_texto
 
     aviso = st.session_state.pop('aviso_carga', None)
     if aviso:
@@ -162,15 +162,11 @@ def render_carga(cliente):
             except Exception as e:
                 st.error(f"❌ No se guardó nada: {e}")
                 return
-        partes = []
-        if res.movimientos:
-            partes.append(f"{res.movimientos} movimiento(s) guardado(s)")
-        if res.meta:
-            partes.append(f"meta '{res.meta.nombre}' actualizada")
+        aviso = mensaje_carga(res)  # lo que entendió la IA: "Super Coto · Supermercado · −$ 15.000"
         if res.metas_sin_monto:
             st.warning("⚠️ No se entendió el monto de la meta. Probá así: META: Viaje, 2000000")
-        if partes:
-            st.session_state['aviso_carga'] = "✅ " + " · ".join(partes) + "."
+        if aviso:
+            st.session_state['aviso_carga'] = aviso
             _load_data_cached.clear()  # que el dashboard lo muestre ya, sin esperar los 5 minutos
             st.rerun()
 

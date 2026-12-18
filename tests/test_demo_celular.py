@@ -1,0 +1,69 @@
+"""Tests de los ajustes para la demo en el celular (formato y avisos). Sin red."""
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from src.data.base import Meta  # noqa: E402
+from src.logic.carga import ResultadoCarga, linea_movimiento, mensaje_carga  # noqa: E402
+from src.logic.formato import escapar_markdown, pesos  # noqa: E402
+
+
+NB = "\u00a0"
+WJ = "\u2060"  # unidor de palabras después del "−"
+
+
+def plano(texto):
+    """Texto sin los caracteres invisibles que evitan cortes de línea, para comparar."""
+    return texto.replace(NB, " ").replace(WJ, "")
+
+
+def fila(desc, cat, monto, tipo="", cant="", cot="", sim=""):
+    return ["2026-12-18 10:00:00", "2026-12-18", desc, cat, monto, "2026-12", tipo, cant, cot, sim, "", ""]
+
+
+# ---------- Formato de pesos ----------
+@pytest.mark.parametrize("valor,dec,esperado", [
+    (1500000, 0, "$ 1.500.000"), (-15000, 0, "−$ 15.000"), (0, 0, "$ 0"),
+    (1234.5, 2, "$ 1.234,50"), ("-8000.0", 0, "−$ 8.000"), (None, 0, "$ —"), ("abc", 0, "$ —"),
+])
+def test_pesos_estilo_argentino(valor, dec, esperado):
+    assert plano(pesos(valor, dec)) == esperado
+
+
+def test_el_monto_no_se_corta_en_dos_lineas():
+    assert pesos(-15000) == "−\u2060$\u00a015.000"
+
+
+def test_escapar_markdown_evita_formulas():
+    assert escapar_markdown("−$ 15.000 y $ 200") == r"−\$ 15.000 y \$ 200"
+
+
+# ---------- Aviso después de guardar (punto 1) ----------
+def test_un_movimiento_en_una_linea():
+    res = ResultadoCarga(movimientos=1, filas=[fila("Super Coto", "Supermercado", -15000.0)])
+    assert plano(mensaje_carga(res)) == r"✅ Guardado · Super Coto · Supermercado · −\$ 15.000"
+
+
+def test_activo_con_cantidad():
+    assert plano(linea_movimiento(fila("Compra Usd", "Ahorro e Inversion", -145000, "Dolar Blue", 100, 1450))) == \
+        "Compra Usd · Ahorro e Inversion · −$ 145.000 · Dolar Blue: 100"
+    assert linea_movimiento(fila("Cedears", "Ahorro e Inversion", -150000, "CEDEAR", 10, 15000, "AAPL")).endswith(
+        "CEDEAR AAPL: 10")
+
+
+def test_varios_movimientos_y_meta_en_lista_corta():
+    filas = [fila(f"Gasto {i}", "Varios", -1000 * i) for i in range(1, 6)]
+    res = ResultadoCarga(movimientos=5, filas=filas, meta=Meta("Viaje", 2000000.0, "2027-06-30"))
+    lineas = plano(mensaje_carga(res)).split("  \n")
+    assert lineas[0] == "✅ Guardado:"
+    assert lineas[1:4] == [r"• Gasto 1 · Varios · −\$ 1.000", r"• Gasto 2 · Varios · −\$ 2.000",
+                           r"• Gasto 3 · Varios · −\$ 3.000"]
+    assert lineas[4] == "• y 2 más"
+    assert lineas[5] == r"• 🎯 Meta: Viaje · \$ 2.000.000 para el 2027-06-30"
+
+
+def test_sin_nada_guardado_no_hay_aviso():
+    assert mensaje_carga(ResultadoCarga()) == ""
