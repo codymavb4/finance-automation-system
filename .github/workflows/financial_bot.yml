@@ -56,4 +56,7 @@ jobs:
           # Contenido privado del parser (no está en el repo)
           PARSER_RULES: ${{ secrets.PARSER_RULES }}
           KEYWORDS_JSON: ${{ secrets.KEYWORDS_JSON }}
+          JERGA_JSON: ${{ secrets.JERGA_JSON }}
+          # Diccionario de jerga (Paso 6): "sombra" (aprende, todo va a la IA) o "activo" (variable del repo)
+          DICCIONARIO_MODO: ${{ vars.DICCIONARIO_MODO }}
         run: python main.py

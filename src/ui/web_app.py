@@ -194,7 +194,8 @@ def render_carga(cliente):
     if enviado and texto.strip():
         with st.spinner("Procesando con la IA..."):
             try:
-                res = cargar_texto(get_repositorio(), cliente, texto, get_processor())
+                res = cargar_texto(get_repositorio(), cliente, texto, get_processor(),
+                                  modo_diccionario=get_setting("DICCIONARIO_MODO"))
             except Exception as e:
                 st.error(f"❌ No se guardó nada: {e}")
                 return

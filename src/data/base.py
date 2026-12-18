@@ -156,3 +156,40 @@ class RepositorioDatos(ABC):
     def ultimos_precios(self, claves: List[Any], desde: Any) -> List[Dict[str, Any]]:
         """Últimos precios guardados de esas (clase, símbolo), cotizados desde `desde`."""
         return []
+
+    # ---------- Diccionario de jerga (Paso 6). Sin base (Sheets): vacío y no guarda ----------
+    def buscar_jerga(self, usuario_id: int, conceptos: List[str]) -> Dict[str, Dict[str, Any]]:
+        """{concepto: entrada usable}: la personal activa; si no hay personal, la compartida activa."""
+        return {}
+
+    def aprender_jerga(self, usuario_id: int, observaciones: List[Any], carga: str) -> None:
+        """Aplica lo que respondió la IA a las entradas personales (src/logic/jerga.siguiente_estado)."""
+
+    def usar_jerga(self, ids: List[int]) -> None:
+        """Suma un uso a cada entrada (una vez por aparición)."""
+
+    def contar_jerga(self, fecha: Any, modo: str, contadores: Dict[str, int]) -> None:
+        """Suma los contadores del día (tabla jerga_diaria)."""
+
+    def listar_jerga(self) -> List[Dict[str, Any]]:
+        return []
+
+    def resumen_jerga(self) -> Dict[str, Dict[str, int]]:
+        """{modo: {contador_7d, contador_total...}}."""
+        return {}
+
+    def jerga_para_compartir(self) -> List[Dict[str, Any]]:
+        """Conceptos con la misma entrada activa en 3 usuarios o más, todavía sin compartida."""
+        return []
+
+    def compartir_jerga(self, concepto: str, categoria: str, tipo: str) -> bool:
+        return False
+
+    def borrar_jerga(self, entrada_id: int) -> None:
+        pass
+
+    def bloquear_jerga(self, entrada_id: int) -> None:
+        pass
+
+    def resolver_jerga(self, entrada_id: int, categoria: str, tipo: str) -> None:
+        pass

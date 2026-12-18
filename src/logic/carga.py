@@ -31,13 +31,18 @@ def lineas_a_filas(texto: str, ahora: datetime) -> List[List[str]]:
 
 
 def cargar_texto(repo: RepositorioDatos, cliente: Cliente, texto: str, processor,
-                 ahora: Optional[datetime] = None) -> ResultadoCarga:
-    """Procesa el texto con la IA y guarda movimientos y meta con origen 'app'."""
+                 ahora: Optional[datetime] = None, modo_diccionario: Optional[str] = None) -> ResultadoCarga:
+    """Procesa el texto con la IA (y el diccionario de jerga) y guarda movimientos y meta con origen 'app'."""
+    from src.logic.jerga import crear_diccionario
     filas = lineas_a_filas(texto, ahora or processor._now())
     if not filas:
         raise ValueError("No hay nada para cargar.")
 
-    movimientos, metas = processor.process_batch(filas)
+    diccionario = crear_diccionario(repo, cliente, processor, modo_diccionario)
+    if diccionario is not None:
+        movimientos, metas = processor.process_batch(filas, diccionario=diccionario)
+    else:
+        movimientos, metas = processor.process_batch(filas)
     resultado = ResultadoCarga(metas_sin_monto=list(getattr(processor, "metas_pendientes", [])))
 
     if movimientos:
@@ -49,6 +54,8 @@ def cargar_texto(repo: RepositorioDatos, cliente: Cliente, texto: str, processor
     if meta:
         repo.guardar_meta(cliente, meta)
         resultado.meta = meta
+    if diccionario is not None:
+        diccionario.confirmar()  # aprende recién con todo guardado
     return resultado
 
 

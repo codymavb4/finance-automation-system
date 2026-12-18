@@ -37,8 +37,14 @@ class FinanceApp:
         ws_borr, raw_rows = borrador.read_borrador()
         meta_para_guardar = None
 
+        diccionario = None
         if raw_rows:
-            clean_rows, metas = processor.process_batch(raw_rows)
+            from src.logic.jerga import crear_diccionario  # Paso 6: mismo diccionario que la app
+            diccionario = crear_diccionario(repo, self.cliente, processor)
+            if diccionario is not None:
+                clean_rows, metas = processor.process_batch(raw_rows, diccionario=diccionario)
+            else:
+                clean_rows, metas = processor.process_batch(raw_rows)
 
             # Gestión de Meta: si hay varias, gana la última
             if metas:
@@ -60,5 +66,8 @@ class FinanceApp:
         if meta_para_guardar:
             print("💾 Guardando meta...")
             repo.guardar_meta(self.cliente, meta_para_guardar)
+
+        if diccionario is not None:
+            diccionario.confirmar()  # aprende recién con todo guardado
 
         print("✅ Ejecución Finalizada Correctamente.")

@@ -110,8 +110,11 @@ class TransactionProcessor:
         return " ".join(parts).strip(), ts
 
     # ---------- Proceso principal ----------
-    def process_batch(self, raw_rows: List[List[Any]]) -> Tuple[List[List[Any]], List[List[Any]]]:
+    def process_batch(self, raw_rows: List[List[Any]], diccionario=None) -> Tuple[List[List[Any]], List[List[Any]]]:
         """
+        diccionario: src/logic/jerga.Diccionario del usuario (Paso 6). En modo activo, los textos
+        simples con concepto conocido se resuelven sin IA; en sombra, solo aprende y compara.
+        Quien guarda llama diccionario.confirmar() DESPUÉS de guardar.
         Devuelve (movimientos, metas).
           - movimientos: filas en el orden de COLUMNAS_FILA (src/data/base.py)
           - metas: [nombre, monto, fecha] solo las válidas
@@ -160,41 +163,65 @@ class TransactionProcessor:
             print(f"[INFO] {sin_hora} movimiento(s) sin marca de hora: se registran con fecha {fallback_dt:%Y-%m-%d}.")
 
         # --- 1. MOVIMIENTOS: todos o ninguno ---
+        llamo_ia = False
         if items_for_llm:
-            if not self.llm_parser.is_active():
-                raise ErrorProcesamiento("No hay ningún modelo de IA con clave configurada (GEMINI_API_KEY o los de MODELOS_IA).")
-            print(f"[INFO] Procesando {len(items_for_llm)} items...")
-            try:
-                ai_results = self.llm_parser.parse_batch(items_for_llm)
-            except Exception as e:
-                raise ErrorProcesamiento(f"Error de la IA: {e}") from e
-            if not ai_results:
-                raise ErrorProcesamiento("La IA no devolvió resultados (¿caída o límite de uso?).")
+            # Diccionario de jerga (Paso 6): en modo activo, lo conocido no va a la IA
+            locales: Dict[int, Dict[str, Any]] = {}
+            if diccionario is not None:
+                diccionario.preparar(items_for_llm, now.isoformat())
+                for it in items_for_llm:
+                    res = diccionario.resolver(it["id"])
+                    if res:
+                        locales[it["id"]] = res
+            a_la_ia = [it for it in items_for_llm if it["id"] not in locales]
+            if locales:
+                print(f"[INFO] {len(locales)} movimiento(s) resueltos con el diccionario, sin IA.")
 
-            ids = self._ids_devueltos(ai_results, len(items_for_llm))
-            faltan = [i for i in range(len(items_for_llm)) if i not in ids]
-            if faltan:
-                raise ErrorProcesamiento(
-                    f"La IA no devolvió {len(faltan)} de {len(items_for_llm)} movimiento(s): no se guarda nada."
-                )
-
-            for idx, res in enumerate(ai_results):
-                item_id = self._resolve_id(res, idx, len(ai_results) == len(items_for_llm))
-                if item_id not in row_dates:
-                    raise ErrorProcesamiento(f"La IA devolvió un id que no existe ({item_id}): no se guarda nada.")
+            por_item: Dict[int, List[Dict[str, Any]]] = {i: [r] for i, r in locales.items()}
+            if a_la_ia:
+                if not self.llm_parser.is_active():
+                    raise ErrorProcesamiento("No hay ningún modelo de IA con clave configurada (GEMINI_API_KEY o los de MODELOS_IA).")
+                # A la IA van con ids 0..n-1 (los que espera el contrato); después se traducen
+                envio = [{"id": j, "texto": it["texto"]} for j, it in enumerate(a_la_ia)]
+                print(f"[INFO] Procesando {len(envio)} items...")
+                llamo_ia = True
                 try:
-                    clean_rows.append(self._build_row(
-                        res, row_dates[item_id], now,
-                        hora_carga=row_dates[item_id] if row_has_ts[item_id] else None,
-                        texto=items_for_llm[item_id]["texto"],
-                    ))
+                    ai_results = self.llm_parser.parse_batch(envio)
                 except Exception as e:
-                    raise ErrorProcesamiento(f"Resultado de la IA inválido ({e}): no se guarda nada.") from e
+                    raise ErrorProcesamiento(f"Error de la IA: {e}") from e
+                if not ai_results:
+                    raise ErrorProcesamiento("La IA no devolvió resultados (¿caída o límite de uso?).")
+
+                ids = self._ids_devueltos(ai_results, len(envio))
+                faltan = [i for i in range(len(envio)) if i not in ids]
+                if faltan:
+                    raise ErrorProcesamiento(
+                        f"La IA no devolvió {len(faltan)} de {len(envio)} movimiento(s): no se guarda nada."
+                    )
+                for idx, res in enumerate(ai_results):
+                    j = self._resolve_id(res, idx, len(ai_results) == len(envio))
+                    if not 0 <= j < len(envio):
+                        raise ErrorProcesamiento(f"La IA devolvió un id que no existe ({j}): no se guarda nada.")
+                    por_item.setdefault(a_la_ia[j]["id"], []).append(res)
+
+            for item_id in sorted(por_item):     # en el orden en que los escribió el usuario
+                for res in por_item[item_id]:
+                    try:
+                        clean_rows.append(self._build_row(
+                            res, row_dates[item_id], now,
+                            hora_carga=row_dates[item_id] if row_has_ts[item_id] else None,
+                            texto=items_for_llm[item_id]["texto"],
+                        ))
+                    except Exception as e:
+                        raise ErrorProcesamiento(f"Resultado de la IA inválido ({e}): no se guarda nada.") from e
+                if diccionario is not None and item_id not in locales and len(por_item[item_id]) == 1:
+                    diccionario.observar(item_id, por_item[item_id][0])
 
         # --- 2. METAS: solo las válidas; si ninguna sirve, el texto vuelve al borrador ---
         if goals_for_llm:
             parsed_goals = []
             if self.llm_parser.is_active():
+                llamo_ia = True
                 print(f"[INFO] Analizando {len(goals_for_llm)} metas con IA...")
                 try:
                     parsed_goals = self.llm_parser.parse_goals(goals_for_llm) or []
@@ -208,6 +235,8 @@ class TransactionProcessor:
                 self.metas_pendientes = list(goals_for_llm)
                 print(f"[WARN] {len(goals_for_llm)} meta(s) sin nombre o monto válido: quedan en el borrador.")
 
+        if diccionario is not None:
+            diccionario.cerrar(len(items_for_llm), llamo_ia)
         return clean_rows, metas
 
     @staticmethod
