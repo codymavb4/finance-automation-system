@@ -88,6 +88,7 @@ El objetivo es pasar de una hoja de Google por cliente, procesada una vez por d�
    - [ ] Secci처n "Mantenimiento" del panel de admin: espacio de Drive y papelera
 2. [ ] **API con FastAPI y seguridad por fila:** cada movimiento se procesa y se guarda al instante, con la cotizaci처n de ese momento, y el acceso a la base pasa a un rol limitado que respeta la seguridad por fila
 3. [ ] **Editar y borrar movimientos** desde la app (y que el diccionario deje de aprender de lo que el usuario corrigi처)
+   - [ ] En el Historial, mostrar el texto original que escribi처 el usuario cuando difiere de la descripci처n (por ejemplo, si la IA corrigi처 un error de tipeo)
 4. [ ] **Reemplazar el borrador de Google Sheets y sacar Google** (Firebase Auth se queda)
    - [ ] El bot nocturno deja de leer el borrador de cada hoja: la carga pasa a la app y a la API
    - [ ] Apps Script de la marca de hora en el borrador
