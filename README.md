@@ -62,32 +62,46 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 
 El objetivo es pasar de una hoja de Google por cliente, procesada una vez por día, a una base de datos real con carga en el momento desde una app propia.
 
-> 📍 **Dónde estamos (18/12/2026):** terminados el corte (Paso 4) y la confiabilidad de la IA (Paso 4b). La app web y el bot nocturno trabajan sobre la base de datos; los movimientos se cargan desde el celular y se ven al instante, y si un modelo de IA falla o tarda, responde el siguiente. Lo próximo es dejar lista la demo del 24/12 y después la API (Paso 5).
+> 📍 **Dónde estamos (19/12/2026):** la app web y el bot nocturno trabajan sobre la base de datos; los movimientos se cargan desde el celular y se ven al instante, CEDEARs y cripto se valúan a precio real, y el diccionario de jerga aprende en modo sombra. Lo que sigue está ordenado por dependencias: cada paso necesita el anterior.
 
-- [x] **Paso 1 — Base de datos:** proyecto en Supabase (PostgreSQL), con tablas con seguridad por fila: cada usuario solo puede leer y modificar sus propios datos ([`db/schema.sql`](db/schema.sql))
-- [x] **Paso 2 — Capa de acceso a datos:** la misma app funciona sobre Sheets o sobre Postgres según una variable, sin romper nada. Cada activo con su símbolo (AAPL, BTC) y sus unidades reales; las ventas restan de la tenencia a costo promedio
-- [x] **Paso 3 — Migración** de las hojas a la base, comparando cantidades y totales por cliente ([`scripts/migrar_a_supabase.py`](scripts/migrar_a_supabase.py))
-- [x] **Paso 4 — Corte**
+**Hecho**
+- [x] **Base de datos:** proyecto en Supabase (PostgreSQL), con tablas con seguridad por fila: cada usuario solo puede leer y modificar sus propios datos ([`db/schema.sql`](db/schema.sql))
+- [x] **Capa de acceso a datos:** la misma app funciona sobre Sheets o sobre Postgres según una variable, sin romper nada. Cada activo con su símbolo (AAPL, BTC) y sus unidades reales; las ventas restan de la tenencia a costo promedio
+- [x] **Migración** de las hojas a la base, comparando cantidades y totales por cliente ([`scripts/migrar_a_supabase.py`](scripts/migrar_a_supabase.py))
+- [x] **Corte**
   - [x] La app web lee y guarda en la base
   - [x] Carga en el momento desde el dashboard: escribís el gasto y lo ves al instante
   - [x] Alta de clientes directo en la base, sin crear una hoja
   - [x] El bot nocturno guarda en la base; de la hoja solo lee el borrador
-  - [x] Copia final de las hojas a la base (18/12) y bot conectado a la base
-- [x] **Paso 4b — Confiabilidad de la IA**
+- [x] **Confiabilidad de la IA**
   - [x] Tiempo máximo por llamada y un reintento
   - [x] Cadena de modelos de respaldo (Gemini, Groq y OpenRouter, con capa gratuita): si uno tarda o falla, responde el siguiente. El orden se cambia editando una lista, distinta para la app (el más rápido primero) y para el bot (el más preciso primero)
   - [x] Medición de cada llamada (modelo, tiempo, errores, respuesta válida) y aviso en el panel de admin cuando un modelo empeora
-- [ ] **Paso 5 — API con FastAPI:** cada movimiento se procesa y se guarda al instante, con la cotización de ese momento. El borrador de Google Sheets deja de existir y el acceso a la base pasa a un rol limitado que respeta la seguridad por fila
-- [ ] **Paso 6 — Diccionario de jerga que aprende:** EconoTotal reconoce al instante las expresiones que ya conoce y aprende las nuevas. Lo aprendido se revisa antes de usarse para todos los usuarios
-  - [x] Hecho en modo sombra (aprende y se compara con la IA, sin reemplazarla); se activa después de la demo
-  - [ ] Pendiente (después del 24/12): resolver sin IA las palabras de gastos hormiga dentro de su tope de monto (hoy quedan en "Depende del monto" y van siempre a la IA)
-- [x] **Paso 7 — Precio real de CEDEARs y cripto** por símbolo, con fuente y hora visibles (data912/BYMA y CriptoYa/CoinGecko; último precio conocido hasta 3 días en la tabla `precios`)
-  - [ ] Pendiente (después del 24/12): si se carga una compra sin monto ("compré 0.01 BTC"), completarlo con el precio de ese momento y avisarlo en la confirmación
-- [ ] **Paso 8 — App web en React y beta**
-  - [ ] Pensada primero para el celular: carga tipo chat, dashboard con gráficos nuevos, historial con filtros y exportación a CSV o Excel, patrimonio, metas y panel de admin
-  - [ ] Feedback de beta testers: "¿Te está gustando?", bandeja de sugerencias y errores, botón "No es lo que quise decir" en cada movimiento y aviso cuando se implementa una sugerencia
-  - [ ] Publicación de la API y de la app nueva
-- [ ] **Paso 9 — Limpieza:** sin Apps Script, plantillas, Registro de Clientes ni credenciales de Google. Las hojas quedan como respaldo de solo lectura y después se archivan
+- [x] **Precio real de CEDEARs y cripto** por símbolo, con fuente y hora visibles (data912/BYMA y CriptoYa/CoinGecko; último precio conocido hasta 3 días en la tabla `precios`)
+  - [ ] Pendiente: si se carga una compra sin monto ("compré 0.01 BTC"), completarlo con el precio de ese momento y avisarlo en la confirmación
+- [x] **Diccionario de jerga en modo sombra:** aprende por usuario lo que responde la IA y se compara con ella, sin reemplazarla. Lo compartido entre usuarios lo aprueba el admin
+
+**Lo que sigue, por dependencias**
+1. [ ] **Sacar lo que ya no se usa** (hoy no interviene en producción)
+   - [ ] Alta por plantilla: copia de la Plantilla Maestra, verificación de plantilla limpia y el campo de la plantilla en el panel de admin
+   - [ ] Apps Script del alta de clientes y su app web publicada, con sus claves
+   - [ ] Sección "Mantenimiento" del panel de admin: espacio de Drive y papelera
+2. [ ] **API con FastAPI y seguridad por fila:** cada movimiento se procesa y se guarda al instante, con la cotización de ese momento, y el acceso a la base pasa a un rol limitado que respeta la seguridad por fila
+3. [ ] **Editar y borrar movimientos** desde la app (y que el diccionario deje de aprender de lo que el usuario corrigió)
+4. [ ] **Reemplazar el borrador de Google Sheets y sacar Google** (Firebase Auth se queda)
+   - [ ] El bot nocturno deja de leer el borrador de cada hoja: la carga pasa a la app y a la API
+   - [ ] Apps Script de la marca de hora en el borrador
+   - [ ] Opción de guardar los datos en Sheets y Registro de Clientes en una hoja
+   - [ ] Scripts de migración y de plantilla, que se usaron una sola vez
+   - [ ] Librerías `gspread` y `google-api-python-client`, y también `firebase-admin`, `matplotlib` y `altair`, que no se usan
+   - [ ] Cuenta de servicio de Google y sus credenciales en Streamlit y en GitHub Actions
+   - [ ] Las hojas de los clientes, el Registro de Clientes y la Plantilla Maestra quedan como respaldo de solo lectura y después se archivan
+5. [ ] **App web en React y beta**
+   - [ ] Pensada primero para el celular: carga tipo chat, dashboard con gráficos nuevos, historial con filtros y exportación a CSV o Excel, patrimonio, metas y panel de admin
+   - [ ] Feedback de beta testers: "¿Te está gustando?", bandeja de sugerencias y errores, botón "No es lo que quise decir" en cada movimiento y aviso cuando se implementa una sugerencia
+   - [ ] Publicación de la API y de la app nueva
+6. [ ] **Activar el diccionario de jerga** (deja el modo sombra: lo conocido se resuelve sin llamar a la IA)
+   - [ ] Resolver sin IA las palabras de gastos hormiga dentro de su tope de monto (hoy quedan en "Depende del monto" y van siempre a la IA)
 
 **Fase 2 — Mostrarlo y beta pública** *(después de la Fase 3)*
 - [ ] Cuenta demo con datos ficticios, capturas y GIF en este README
