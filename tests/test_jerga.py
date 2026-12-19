@@ -352,3 +352,58 @@ def test_sombra_marca_depende_del_monto_y_activo_va_a_la_ia(monkeypatch):
 
 def test_estado_depende_del_monto_en_el_panel():
     assert jerga.ESTADOS["por_monto"] == "Depende del monto"
+
+
+# ---------- Errores de tipeo ----------
+ASADO = {**gasto(0, "Asado", 2000), "categoria": "Varios", "correcciones": [{"de": "asafo", "a": "asado"}],
+         "correccion_dudosa": False}
+
+
+def test_correccion_segura_aprende_la_palabra_corregida_y_guarda_el_original():
+    repo = RepoMem()
+    res, _ = cargar(repo, "asafo 2000", [ASADO], "sombra")
+    assert res.filas[0][2] == "Asado" and res.filas[0][-1] == "asafo 2000"   # descripción corregida, texto como vino
+    assert (7, "asado") in repo.filas and (7, "asafo") not in repo.filas
+
+
+def test_correccion_dudosa_no_aprende():
+    repo = RepoMem()
+    res, _ = cargar(repo, "asafo 2000", [{**ASADO, "descripcion": "Asafo", "correcciones": [],
+                                          "correccion_dudosa": True}], "sombra")
+    assert res.filas[0][2] == "Asafo" and repo.filas == {}                  # se guarda igual, no se aprende
+
+
+@pytest.mark.parametrize("correcciones", [
+    "asafo->asado", [{"de": "asafo"}], [{"de": "asafo", "a": 5}], [{"de": "asafo", "a": "asado criollo"}],
+    [{"de": "asafo", "a": "as4do"}], [["asafo", "asado"]], [{"de": "asafo", "a": "dolar"}],
+])
+def test_correccion_mal_formada_no_aprende(correcciones):
+    repo = RepoMem()
+    cargar(repo, "asafo 2000", [{**ASADO, "correcciones": correcciones}], "sombra")
+    assert repo.filas == {}
+
+
+def test_correccion_de_una_palabra_de_relleno_no_cambia_el_concepto():
+    repo = RepoMem()
+    cargar(repo, "pague el super 15000", [{**gasto(0, "Super", 15000), "categoria": "Supermercado",
+                                           "correcciones": [{"de": "pague", "a": "pagué"}]}], "sombra")
+    assert list(repo.filas) == [(7, "super")]
+
+
+def test_sin_campos_de_correccion_aprende_como_antes():
+    assert jerga.concepto_corregido("birra", {}) == "birra"
+    assert jerga.concepto_corregido("birra", {"correcciones": None, "correccion_dudosa": None}) == "birra"
+    assert jerga.concepto_corregido("super coto", {"correcciones": [{"de": "Cotó", "a": "Coto"}]}) == "super coto"
+    assert jerga.concepto_corregido("asafo", {"correccion_dudosa": "true"}) is None
+
+
+def test_la_palabra_corregida_se_reconoce_y_la_mal_escrita_va_a_la_ia():
+    repo = RepoMem()
+    for minuto in (1, 2):
+        cargar(repo, "asafo 2000", [ASADO], "activo", now=NOW.replace(minute=minuto))
+    assert repo.filas[(7, "asado")]["estado"] == "activa"
+    res, llamadas = cargar(repo, "asado 3000", [], "activo")
+    assert llamadas == [] and res.filas[0][2:5] == ["Asado", "Varios", -3000]
+    _, llamadas = cargar(repo, "asafo 3000", [{**ASADO, "amount": 3000}], "activo")
+    assert len(llamadas) == 1
+

@@ -10,6 +10,8 @@ concepto ("birra") se busca en un diccionario. Lo que la IA responde para esos t
     el concepto queda "por_monto" (Depende del monto): va siempre a la IA hasta que el admin decida.
   - Compartida (usuario_id null): solo la crea el admin, cuando 3 usuarios tienen la misma activa.
   - Nunca se guarda el monto ni el texto completo: solo el concepto normalizado.
+  - Errores de tipeo: si la IA corrigió una palabra del concepto ("asafo" -> "asado"), se aprende
+    la palabra corregida. Si la IA dudó (correccion_dudosa) o las correcciones vienen mal, no se aprende.
 
 DICCIONARIO_MODO:
   - "sombra" (por defecto): todo va a la IA; el diccionario aprende y cuenta si hubiera acertado.
@@ -155,6 +157,34 @@ def aprendible(res: Dict[str, Any], atajo: Atajo, categorias: Set[str]) -> bool:
             and abs(monto - atajo.monto) < 0.005)
 
 
+_PALABRA = re.compile(r"[a-zñ]+")
+
+
+def concepto_corregido(concepto: str, res: Dict[str, Any]) -> Optional[str]:
+    """El concepto con las correcciones de tipeo de la IA ("asafo" -> "asado"). None: no aprender
+    (la IA dudó, las correcciones vienen mal o el resultado no es un concepto válido)."""
+    if res.get("correccion_dudosa") not in (None, False):
+        return None
+    correcciones = res.get("correcciones")
+    if correcciones is None:
+        correcciones = []
+    if not isinstance(correcciones, list):
+        return None
+    cambios = {}
+    for c in correcciones:
+        if not isinstance(c, dict) or not isinstance(c.get("de"), str) or not isinstance(c.get("a"), str):
+            return None
+        de, a = _plano(c["de"]).strip(), _plano(c["a"]).strip()
+        if not _PALABRA.fullmatch(de) or not _PALABRA.fullmatch(a):
+            return None                                  # una sola palabra, sin números ni símbolos
+        cambios[de] = a
+    palabras = [cambios.get(p, p) for p in concepto.split()]
+    if any(p in A_LA_IA for p in palabras):
+        return None
+    nuevo = " ".join(palabras)
+    return nuevo if len(nuevo) <= 40 else None
+
+
 def siguiente_estado(entrada: Optional[Dict[str, Any]], obs: Observacion, carga: str) -> Optional[Dict[str, Any]]:
     """Qué escribir en la entrada (personal) después de que la IA respondió `obs`. None: no cambia nada."""
     if entrada is not None and entrada["estado"] in ("bloqueada", "en_conflicto", "por_monto"):
@@ -262,9 +292,10 @@ class Diccionario:
         if e and self.modo == "sombra":
             acerto = ok and (e["categoria"], e["tipo"]) == (res.get("categoria"), res.get("tipo"))
             self.contadores["sombra_aciertos" if acerto else "sombra_fallos"] += 1
-        if ok:
+        concepto = concepto_corregido(a.concepto, res) if ok else None
+        if concepto:
             por_monto = res["categoria"] in (self.config or config_jerga()).get("categorias_por_monto", set())
-            self.pendientes.append(Observacion(a.concepto, res["categoria"], res["tipo"],
+            self.pendientes.append(Observacion(concepto, res["categoria"], res["tipo"],
                                                str(res["descripcion"]).strip().title(), por_monto))
 
     def cerrar(self, movimientos: int, llamo_ia: bool) -> None:

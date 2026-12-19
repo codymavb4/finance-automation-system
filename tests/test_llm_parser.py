@@ -87,3 +87,13 @@ def test_error_de_gemini_sube_con_su_causa_y_no_se_reintenta_si_es_permanente(mo
     with pytest.raises(RuntimeError, match="404 NOT_FOUND"):
         parser.parse_batch([{"id": 0, "texto": "super 15 lucas"}])
     assert len(fake.calls) == 1  # un modelo inexistente no mejora reintentando
+
+
+def test_el_contrato_pide_corregir_tipeo_y_avisar_las_dudas(monkeypatch):
+    """La descripción sale corregida; la IA dice qué corrigió y si dudó (el diccionario lo usa para aprender)."""
+    fake = gemini_simulado(monkeypatch)
+    llm_parser.LLMTransactionParser(Config()).parse_batch([{"id": 0, "texto": "asafo 2000"}])
+    prompt = fake.calls[0]["contents"]
+    assert '"correcciones"' in prompt and '"correccion_dudosa"' in prompt
+    assert '"correcciones": [{"de": "asafo", "a": "asado"}]' in prompt   # ejemplo con llaves simples (no {{ }})
+    assert "dejá la palabra como vino" in prompt

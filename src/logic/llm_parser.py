@@ -69,6 +69,12 @@ class LLMTransactionParser:
         ### FORMATO DE SALIDA (obligatorio):
            - "id": el MISMO "id" del texto de entrada del que sale el movimiento (número entero). Obligatorio.
            - "descripcion": Texto limpio, breve, Title Case. Elimina montos y palabras funcionales.
+             Corregí errores de tipeo OBVIOS ("asafo" -> "Asado", "nafra" -> "Nafta").
+             Si no estás seguro de qué quiso escribir, dejá la palabra como vino.
+           - "correcciones": lista de las palabras que corregiste en la descripción, cada una
+             {{"de": como la escribió el usuario, "a": como la dejaste}}. [] si no corregiste nada.
+           - "correccion_dudosa": true si alguna palabra parece mal escrita pero no estás seguro
+             (y por eso la dejaste como vino); si no, false.
            - "categoria": Exactamente una de la lista provista.
            - "tipo": "Ingreso" o "Gasto".
            - "is_investment": Boolean (true si es compra o venta de Activos: Dolar, Cedears, Crypto).
@@ -94,7 +100,8 @@ class LLMTransactionParser:
             {{ "id": 0, "descripcion": "Compra Usd Ahorro", "amount": 100, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "operacion": "compra", "tipo_activo": "Dolar Blue", "simbolo": null, "cantidad": null, "precio_unitario": null, "input_currency": "USD", "rate_type": "blue", "explicit_rate": null }},
             {{ "id": 1, "descripcion": "Compra Oficial", "amount": 20000, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "operacion": "compra", "tipo_activo": "Dolar Oficial", "simbolo": null, "cantidad": null, "precio_unitario": null, "input_currency": "ARS", "rate_type": "oficial", "explicit_rate": 1470 }},
             {{ "id": 2, "descripcion": "Compra Cedears Apple", "amount": 150000, "categoria": "Ahorro e Inversion", "tipo": "Gasto", "is_investment": true, "operacion": "compra", "tipo_activo": "CEDEAR", "simbolo": "AAPL", "cantidad": 10, "precio_unitario": null, "input_currency": "ARS", "rate_type": null, "explicit_rate": null }},
-            {{ "id": 3, "descripcion": "Venta Usd", "amount": 50, "categoria": "Ahorro e Inversion", "tipo": "Ingreso", "is_investment": true, "operacion": "venta", "tipo_activo": "Dolar Blue", "simbolo": null, "cantidad": null, "precio_unitario": null, "input_currency": "USD", "rate_type": "blue", "explicit_rate": null }}
+            {{ "id": 3, "descripcion": "Venta Usd", "amount": 50, "categoria": "Ahorro e Inversion", "tipo": "Ingreso", "is_investment": true, "operacion": "venta", "tipo_activo": "Dolar Blue", "simbolo": null, "cantidad": null, "precio_unitario": null, "input_currency": "USD", "rate_type": "blue", "explicit_rate": null, "correcciones": [], "correccion_dudosa": false }},
+            {{ "id": 4, "descripcion": "Asado", "amount": 2000, "categoria": "Salidas", "tipo": "Gasto", "is_investment": false, "operacion": null, "tipo_activo": null, "simbolo": null, "cantidad": null, "precio_unitario": null, "input_currency": "ARS", "rate_type": null, "explicit_rate": null, "correcciones": [{{"de": "asafo", "a": "asado"}}], "correccion_dudosa": false }}
         ]
         """
 
