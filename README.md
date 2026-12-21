@@ -60,40 +60,31 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 
 El objetivo es pasar de una hoja de Google por cliente, procesada una vez por día, a una base de datos real con carga en el momento desde una app propia.
 
-> 📍 **Dónde estamos (19/12/2026):** la app web y el bot nocturno trabajan sobre la base de datos; los movimientos se cargan desde el celular y se ven al instante, CEDEARs y cripto se valúan a precio real, y el diccionario de jerga aprende en modo sombra. Lo que sigue está ordenado por dependencias: cada paso necesita el anterior.
+> 📍 **Dónde estamos (21/12/2026):** la app web y el bot nocturno trabajan sobre la base de datos; los movimientos se cargan desde el celular y se ven al instante, CEDEARs y cripto se valúan a precio real, el diccionario de jerga aprende en modo sombra y el panel de admin quedó en pestañas. Lo que sigue está ordenado por dependencias: cada paso necesita el anterior.
 
 **Hecho**
-- [x] **Base de datos:** proyecto en Supabase (PostgreSQL), con tablas con seguridad por fila: cada usuario solo puede leer y modificar sus propios datos ([`db/schema.sql`](db/schema.sql))
-- [x] **Capa de acceso a datos:** la misma app funciona sobre Sheets o sobre Postgres según una variable, sin romper nada. Cada activo con su símbolo (AAPL, BTC) y sus unidades reales; las ventas restan de la tenencia a costo promedio
-- [x] **Migración** de las hojas a la base, comparando cantidades y totales por cliente ([`scripts/migrar_a_supabase.py`](scripts/migrar_a_supabase.py))
-- [x] **Corte**
-  - [x] La app web lee y guarda en la base
-  - [x] Carga en el momento desde el dashboard: escribís el gasto y lo ves al instante
-  - [x] Alta de clientes directo en la base, sin crear una hoja
-  - [x] El bot nocturno guarda en la base; de la hoja solo lee el borrador
-- [x] **Confiabilidad de la IA**
-  - [x] Tiempo máximo por llamada y un reintento
-  - [x] Cadena de modelos de respaldo (Gemini, Groq y OpenRouter, con capa gratuita): si uno tarda o falla, responde el siguiente. El orden se cambia editando una lista, distinta para la app (el más rápido primero) y para el bot (el más preciso primero)
-  - [x] Medición de cada llamada (modelo, tiempo, errores, respuesta válida) y aviso en el panel de admin cuando un modelo empeora
-- [x] **Precio real de CEDEARs y cripto** por símbolo, con fuente y hora visibles (data912/BYMA y CriptoYa/CoinGecko; último precio conocido hasta 3 días en la tabla `precios`)
+- [x] **Base de datos y migración:** Supabase (PostgreSQL) con seguridad por fila ([`db/schema.sql`](db/schema.sql)); las hojas se migraron comparando cantidades y totales por cliente ([`scripts/migrar_a_supabase.py`](scripts/migrar_a_supabase.py))
+- [x] **Corte a la base:** la app y el bot leen y guardan en Supabase, la carga desde el celular se ve al instante y el alta de clientes es una fila, sin crear hojas
+- [x] **Activos reales:** cada CEDEAR y cripto con su símbolo y sus unidades, ventas a costo promedio y precio real por símbolo con fuente y hora (data912/BYMA, CriptoYa/CoinGecko)
   - [ ] Pendiente: si se carga una compra sin monto ("compré 0.01 BTC"), completarlo con el precio de ese momento y avisarlo en la confirmación
-- [x] **Diccionario de jerga en modo sombra:** aprende por usuario lo que responde la IA y se compara con ella, sin reemplazarla. Lo compartido entre usuarios lo aprueba el admin
+- [x] **IA confiable:** tiempo máximo y reintento por llamada, cadena de modelos de respaldo (Gemini, Groq y OpenRouter) distinta para la app y el bot, y medición de cada llamada con avisos cuando un modelo empeora
+- [x] **Diccionario de jerga en modo sombra:** aprende por usuario lo que responde la IA, corrige errores de tipeo y se compara con ella sin reemplazarla. Una palabra se activa con 3 días distintos y vence a los 60 días sin uso; lo compartido entre usuarios lo aprueba el admin
+- [x] **Limpieza y panel de admin:** fuera el alta por plantilla, su Apps Script y el mantenimiento de Drive. El panel quedó en pestañas: alta, clientes (nombre y pausar o activar), salud de la IA y diccionario, sin mostrar nombres en el diccionario
 
 **Lo que sigue, por dependencias**
-1. [x] **Sacar lo que ya no se usa** (no intervenía en producción)
-   - [x] Alta por plantilla: copia de la Plantilla Maestra, verificación de plantilla limpia y el campo de la plantilla en el panel de admin
-   - [x] Apps Script del alta de clientes y su app web publicada, con sus claves
-   - [x] Sección "Mantenimiento" del panel de admin: espacio de Drive y papelera
+1. [ ] **IA que se repara sola** (tolerancia a fallos): el reemplazo se busca antes de que un modelo falle, no mientras el usuario espera
+   - [ ] Chequeo diario automático (GitHub Actions): prueba cada modelo de la lista con frases de ejemplo de respuesta conocida ("súper 15 lucas" → Supermercado, -15000)
+   - [ ] Si un modelo desaparece o falla la prueba, pide a cada proveedor los modelos disponibles para las claves cargadas, prueba los candidatos con las mismas frases y suma a la cadena solo los que aciertan
+   - [ ] En el panel de admin: qué modelo se agregó o se sacó y por qué, con opción de volver atrás
+   - [ ] Último recurso: si fallan todos en el momento, la carga queda pendiente y se procesa cuando vuelva la IA, en vez de mostrar un error
 2. [ ] **API con FastAPI y seguridad por fila:** cada movimiento se procesa y se guarda al instante, con la cotización de ese momento, y el acceso a la base pasa a un rol limitado que respeta la seguridad por fila
 3. [ ] **Editar y borrar movimientos** desde la app (y que el diccionario deje de aprender de lo que el usuario corrigió)
    - [ ] En el Historial, mostrar el texto original que escribió el usuario cuando difiere de la descripción (por ejemplo, si la IA corrigió un error de tipeo)
 4. [ ] **Reemplazar el borrador de Google Sheets y sacar Google** (Firebase Auth se queda)
    - [ ] El bot nocturno deja de leer el borrador de cada hoja: la carga pasa a la app y a la API
-   - [ ] Apps Script de la marca de hora en el borrador
-   - [ ] Opción de guardar los datos en Sheets y Registro de Clientes en una hoja
-   - [ ] Scripts de migración y de plantilla, que se usaron una sola vez
-   - [ ] Librerías `gspread` y `google-api-python-client`, y también `firebase-admin`, `matplotlib` y `altair`, que no se usan
-   - [ ] Cuenta de servicio de Google y sus credenciales en Streamlit y en GitHub Actions
+   - [ ] Apps Script de la marca de hora en el borrador, opción de guardar los datos en Sheets y Registro de Clientes en una hoja
+   - [ ] Scripts de migración y de plantilla, que se usaron una sola vez, y las librerías que no se usan (`gspread`, `google-api-python-client`, `firebase-admin`, `matplotlib`, `altair`)
+   - [ ] Cuenta de servicio de Google y su clave en GitHub Actions (de Streamlit ya se sacó)
    - [ ] Las hojas de los clientes, el Registro de Clientes y la Plantilla Maestra quedan como respaldo de solo lectura y después se archivan
 5. [ ] **App web en React y beta**
    - [ ] Pensada primero para el celular: carga tipo chat, dashboard con gráficos nuevos, historial con filtros y exportación a CSV o Excel, patrimonio, metas y panel de admin
@@ -101,6 +92,7 @@ El objetivo es pasar de una hoja de Google por cliente, procesada una vez por d�
    - [ ] Publicación de la API y de la app nueva
 6. [ ] **Activar el diccionario de jerga** (deja el modo sombra: lo conocido se resuelve sin llamar a la IA)
    - [ ] Resolver sin IA las palabras de gastos hormiga dentro de su tope de monto (hoy quedan en "Depende del monto" y van siempre a la IA)
+   - [ ] Con el uso real de la beta, automatizar lo que hoy decide el admin (por ejemplo, los conflictos en los que la IA repite siempre la misma respuesta)
 
 **Fase 2 — Mostrarlo y beta pública** *(después de la Fase 3)*
 - [ ] Cuenta demo con datos ficticios, capturas y GIF en este README
