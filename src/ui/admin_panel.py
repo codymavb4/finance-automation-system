@@ -165,10 +165,7 @@ def render_admin_panel():
     
     # --- 🎛️ PANEL DE CONTROL ---
     st.title("🎛️ Panel de Alta de Clientes")
-    if alta_solo_en_base():
-        st.info("ℹ️ El cliente queda activo en la base de datos y carga sus movimientos desde la app. "
-                "No se crea hoja de Google.")
-    else:
+    if not alta_solo_en_base():
         st.warning("⚠️ El alta de clientes necesita DATA_BACKEND=postgres.")
 
     # Formulario de Alta

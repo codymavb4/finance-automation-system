@@ -23,7 +23,7 @@ def alta_cliente(nombre_cliente, email_cliente):
 
     if not alta_solo_en_base():
         return {"success": False,
-                "error": "El alta de clientes necesita DATA_BACKEND=postgres (ya no se crean hojas de Google)."}
+                "error": "El alta de clientes necesita DATA_BACKEND=postgres."}
     if not nombre_cliente or "@" not in email_cliente:
         return {"success": False, "error": "Nombre o email inválido."}
     try:
