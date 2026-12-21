@@ -70,7 +70,7 @@ def test_no_permite_dar_de_alta_dos_veces_el_mismo_email():
         pass
 
 
-def test_bot_omite_plantilla_y_hojas_repetidas(monkeypatch):
+def test_bot_omite_hojas_repetidas(monkeypatch):
     # main.py importa cosas pesadas; las simulamos
     for name in ("gspread", "src.app", "src.settings"):
         mod = types.ModuleType(name)
@@ -82,10 +82,9 @@ def test_bot_omite_plantilla_y_hojas_repetidas(monkeypatch):
 
     from src.data.sheets import RepositorioSheets
 
-    rows = ROWS + [["otro@gmail.com", "Dup", "HOJA_JUAN", "activo", ""],
-                   ["", "Plantilla", "TPL", "activo", ""]]
+    rows = ROWS + [["otro@gmail.com", "Dup", "HOJA_JUAN", "activo", ""]]
     reg, _ = make(rows)
     repo = RepositorioSheets(gspread_client=object())
     repo._registry = reg
-    ids = [c.sheet_id for c in main.hojas_a_procesar(repo.clientes_activos(), "TPL")]
+    ids = [c.sheet_id for c in main.hojas_a_procesar(repo.clientes_activos())]
     assert ids == ["HOJA_JUAN", "HOJA_SIN_EMAIL"]

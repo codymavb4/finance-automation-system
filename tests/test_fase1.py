@@ -1,5 +1,5 @@
 """
-Tests de la Fase 1: fechas de los movimientos, cotización por fecha y plantilla limpia.
+Tests de la Fase 1: fechas de los movimientos y cotización por fecha.
 No usan red ni credenciales: Gemini, DolarApi y Google Sheets están simulados.
 
 Correr con:  python -m pytest tests/ -q
@@ -171,54 +171,3 @@ def test_metalurgica_no_es_una_meta():
     p = make_processor([gasto(0, "Metalurgica")], now)
     rows, metas = p.process_batch([["Pagué a la metalúrgica 20k"], ["META: Auto, 100, enero"]])
     assert len(rows) == 1 and len(metas) == 1
-
-
-# ---------- Plantilla ----------
-
-def test_plantilla_con_datos_no_se_clona():
-    gspread_stub = types.ModuleType("gspread")
-
-    class WorksheetNotFound(Exception):
-        pass
-
-    gspread_stub.exceptions = types.SimpleNamespace(WorksheetNotFound=WorksheetNotFound)
-    sys.modules.setdefault("gspread", gspread_stub)
-    for name in ("google.oauth2.service_account", "googleapiclient.discovery"):
-        stub = types.ModuleType(name)
-        stub.Credentials = object
-        stub.build = lambda *a, **k: None
-        sys.modules.setdefault(name, stub)
-    sys.modules.setdefault("streamlit", types.SimpleNamespace(secrets={}))
-
-    import importlib
-    admin_service = importlib.import_module("src.services.admin_service")
-    admin_service.gspread = gspread_stub
-
-    class WS:
-        def __init__(self, n):
-            self.n = n
-
-        def col_values(self, _):
-            return ["x"] * self.n
-
-    class SH:
-        def __init__(self, tabs):
-            self.tabs = tabs
-
-        def worksheet(self, name):
-            if name not in self.tabs:
-                raise WorksheetNotFound(name)
-            return WS(self.tabs[name])
-
-    class Client:
-        def __init__(self, tabs):
-            self.tabs = tabs
-
-        def open_by_key(self, _):
-            return SH(self.tabs)
-
-    con_datos = Client({"Base_Datos_Historica": 250, "Borrador_Finanzas": 1})
-    vacia = Client({"Base_Datos_Historica": 1, "Borrador_Finanzas": 1})
-
-    assert "249 fila(s)" in admin_service.verificar_plantilla_limpia(con_datos, "id")
-    assert admin_service.verificar_plantilla_limpia(vacia, "id") is None

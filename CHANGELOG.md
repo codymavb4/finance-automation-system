@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased] - Phase 3: removing what is no longer used
+### Removed
+- Template-based onboarding: copying the master template (Apps Script web app `apps_script/alta_clientes.gs` or the Service Account), the clean-template check and the template field in the admin panel. Onboarding only adds the client to Supabase; with `DATA_BACKEND=sheets` it now shows a clear error.
+- The admin panel's "Mantenimiento" section (Service Account Drive quota and trash).
+- `TEMPLATE_ID`, `ALTA_WEBAPP_URL` and `ALTA_TOKEN` settings, and the bot's `TEMPLATE_ID` skip (no template is registered as a client in Supabase).
+
 ## [Unreleased] - Phase 3, Step 4b (AI reliability)
 ### Added
 - **Model chain with fallback** (`src/logic/modelos_ia.py`): the `MODELOS_IA` secret lists `provider/model` in order (Gemini, Groq, Cerebras, OpenRouter). Each call has a timeout (12 s in the app, 300 s in the nightly bot) and one retry on transient errors (5xx, 429, timeout, broken JSON); permanent errors (bad key, unknown model) go straight to the next model. In the app the whole chain is capped at 40 s. Models without their API key are skipped. Without `MODELOS_IA`, only Gemini is used, as before.

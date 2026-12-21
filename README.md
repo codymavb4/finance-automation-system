@@ -17,7 +17,7 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 * **💱 Dólar y activos:** detecta compras de dólar oficial, blue y MEP, CEDEARs y cripto, y las valúa con cotizaciones de [DolarApi](https://dolarapi.com). *Cada CEDEAR y cripto se guarda con su símbolo (AAPL, BTC) y sus unidades. Hasta que llegue su cotización por símbolo se muestran a lo que pagaste: nunca con un precio inventado.*
 * **📈 Patrimonio en tiempo real:** compara lo que pagaste contra el valor de hoy y muestra la ganancia o pérdida.
 * **🎯 Metas:** "META: Auto nuevo, 8000000, diciembre" crea un objetivo con seguimiento de progreso.
-* **👥 Multi-usuario:** cada cliente tiene su propia hoja privada. El alta desde el panel de admin crea la hoja, la comparte y anota al cliente en el Registro de Clientes en un solo paso.
+* **👥 Multi-usuario:** cada cliente ve solo sus datos. El alta se hace desde el panel de admin con nombre y email: el cliente queda activo en la base y carga desde la app.
 
 ## ⚙️ Cómo funciona
 
@@ -42,9 +42,7 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 
 **Valuar activos sin saturar APIs.** El servicio de DolarApi guarda las cotizaciones en caché con vencimiento (TTL) y cruza la cantidad comprada con el precio actual para calcular el rendimiento.
 
-**Dar de alta clientes sin trabajo manual.** El panel de admin clona una plantilla maestra, la renombra y la comparte con el email del cliente usando la API de Drive.
-
-**Cuota de Drive llena (error 403).** Las pruebas llenaron la papelera oculta de la Service Account. El panel de admin muestra el uso de cuota y permite vaciar la papelera.
+**Dar de alta clientes sin crear archivos.** Al principio cada cliente era una copia de una plantilla de Google Sheets, y las Service Accounts nuevas no tienen cuota de Drive para crear archivos. Con la base de datos el alta es una fila: nombre, email y estado.
 
 ## 🗺️ Roadmap
 
@@ -82,10 +80,10 @@ El objetivo es pasar de una hoja de Google por cliente, procesada una vez por d�
 - [x] **Diccionario de jerga en modo sombra:** aprende por usuario lo que responde la IA y se compara con ella, sin reemplazarla. Lo compartido entre usuarios lo aprueba el admin
 
 **Lo que sigue, por dependencias**
-1. [ ] **Sacar lo que ya no se usa** (hoy no interviene en producción)
-   - [ ] Alta por plantilla: copia de la Plantilla Maestra, verificación de plantilla limpia y el campo de la plantilla en el panel de admin
-   - [ ] Apps Script del alta de clientes y su app web publicada, con sus claves
-   - [ ] Sección "Mantenimiento" del panel de admin: espacio de Drive y papelera
+1. [x] **Sacar lo que ya no se usa** (no intervenía en producción)
+   - [x] Alta por plantilla: copia de la Plantilla Maestra, verificación de plantilla limpia y el campo de la plantilla en el panel de admin
+   - [x] Apps Script del alta de clientes y su app web publicada, con sus claves
+   - [x] Sección "Mantenimiento" del panel de admin: espacio de Drive y papelera
 2. [ ] **API con FastAPI y seguridad por fila:** cada movimiento se procesa y se guarda al instante, con la cotización de ese momento, y el acceso a la base pasa a un rol limitado que respeta la seguridad por fila
 3. [ ] **Editar y borrar movimientos** desde la app (y que el diccionario deje de aprender de lo que el usuario corrigió)
    - [ ] En el Historial, mostrar el texto original que escribió el usuario cuando difiere de la descripción (por ejemplo, si la IA corrigió un error de tipeo)
@@ -131,13 +129,7 @@ Cada función nueva tiene que sumar a alguno de los tres pilares de EconoTotal: 
 2. `python scripts/migrar_registro_clientes.py <ID_REGISTRO> --hoja <ID_HOJA_EXTRA>` prepara la pestaña e importa los clientes actuales.
 3. Poné `CLIENTS_REGISTRY_ID` en `secrets.toml`, Streamlit Cloud y como secret de GitHub.
 
-**Alta automática.** Las Service Accounts creadas después de abril de 2025 no pueden crear archivos en Drive, así que el alta la hace un Apps Script que corre con tu cuenta ([`apps_script/alta_clientes.gs`](apps_script/alta_clientes.gs)):
-
-1. En [script.google.com](https://script.google.com) creá un proyecto nuevo y pegá el archivo.
-2. En *Configuración del proyecto → Propiedades del script* cargá `TEMPLATE_ID`, `REGISTRY_ID` y `BOT_EMAIL`.
-3. Ejecutá `generarToken()` y copiá el token del registro de ejecución.
-4. *Implementar → Nueva implementación → App web*, con "Ejecutar como: yo" y "Quién tiene acceso: cualquier persona".
-5. Poné la URL (`.../exec`) en `ALTA_WEBAPP_URL` y el token en `ALTA_TOKEN`.
+**Alta de clientes.** En el Panel de Admin se cargan nombre y email. Con `DATA_BACKEND=postgres` el cliente queda activo en la base, sin hoja de Google, y carga sus movimientos desde la app. Antes el alta copiaba una Plantilla Maestra con un Apps Script; se sacó en la Fase 3.
 
 ## 🔐 Contenido privado
 
@@ -168,7 +160,6 @@ python -m pytest tests/ -q           # tests (sin red ni credenciales)
 * Cada usuario trabaja sobre su propia hoja; la app solo la lee y la muestra.
 * Las claves (GCP, Firebase, Gemini) viven en `.env` y `secrets.toml`, que están en `.gitignore`.
 * El registro es abierto, pero hay que verificar el email para entrar y el acceso a una hoja requiere activación por parte del administrador.
-* El alta automática está protegida con un token secreto.
 
 ## 📝 Cambios
 

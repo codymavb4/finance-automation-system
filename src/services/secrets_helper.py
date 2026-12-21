@@ -55,11 +55,6 @@ def get_setting(key: str) -> str:
     return str(_secret(key) or os.getenv(key) or "").strip()
 
 
-def get_template_id() -> str:
-    """ID de la Plantilla Maestra que se clona para cada cliente nuevo."""
-    return str(_secret("TEMPLATE_ID") or os.getenv("TEMPLATE_ID") or "").strip()
-
-
 def get_gcp_creds_dict() -> dict:
     """
     Credenciales de la Service Account.

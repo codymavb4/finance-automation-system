@@ -98,22 +98,15 @@ def test_texto_vacio_es_error():
 
 
 # ---------- Alta solo en Supabase ----------
-def alta_con_postgres(monkeypatch, repo, settings=None):
-    mod = load_admin_service(monkeypatch, settings or {})
-    import src.data as data
-    monkeypatch.setattr(data, "backend_configurado", lambda: "postgres")
-    monkeypatch.setattr(data, "obtener_repositorio", lambda **k: repo)
-    return mod
+def alta_con_postgres(monkeypatch, repo):
+    return load_admin_service(monkeypatch, backend="postgres", repo=repo)
 
 
 def test_con_postgres_el_alta_anota_solo_en_la_base_activo_y_sin_hoja(monkeypatch):
     repo = FakeRepo()
-    # Aunque estén configurados, no se usan ni el Apps Script ni la plantilla
-    mod = alta_con_postgres(monkeypatch, repo, {"ALTA_WEBAPP_URL": "https://x/exec", "ALTA_TOKEN": "T"})
-    monkeypatch.setattr(mod.requests, "post", lambda *a, **k: pytest.fail("no debe llamar al Apps Script"))
-    monkeypatch.setattr(mod, "clonar_hoja_cliente", lambda *a: pytest.fail("no debe copiar la plantilla"))
+    mod = alta_con_postgres(monkeypatch, repo)
     res = mod.alta_cliente(" Ana ", " ANA@gmail.com ")
-    assert res == {"success": True, "solo_base": True}
+    assert res == {"success": True}
     assert repo.clientes == [("ana@gmail.com", "Ana", None, "activo")]
 
 
