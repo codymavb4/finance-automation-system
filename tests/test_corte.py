@@ -136,13 +136,16 @@ def test_con_postgres_el_alta_valida_nombre_y_email(monkeypatch):
 # ---------- Settings ----------
 def test_settings_funciona_sin_credenciales_de_google(monkeypatch):
     import streamlit as st
-    monkeypatch.delenv("GCP_SERVICE_ACCOUNT_JSON", raising=False)
-    monkeypatch.setattr(st, "secrets", {}, raising=False)
+    # Primero los imports: secrets_helper lee el .env al importarse
     import src.services.secrets_helper as sh
+    import src.settings as settings_mod
+    monkeypatch.setattr(settings_mod, "load_dotenv", lambda *a, **k: False)  # Settings() no relee el .env real
+    monkeypatch.delenv("GCP_SERVICE_ACCOUNT_JSON", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.setattr(st, "secrets", {}, raising=False)
     monkeypatch.setattr(sh, "_secret", lambda k: None)
     monkeypatch.setenv("GEMINI_API_KEY", "clave-de-prueba")
-    from src.settings import Settings
-    conf = Settings()
+    conf = settings_mod.Settings()
     assert conf.GOOGLE_API_KEY == "clave-de-prueba"
     with pytest.raises(ValueError, match="GCP_SERVICE_ACCOUNT_JSON"):
         conf.get_credentials()
