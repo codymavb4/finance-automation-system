@@ -3,7 +3,7 @@ import json
 import os
 import sys
 from collections import Counter
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from itertools import count
 
 import pytest
@@ -69,12 +69,15 @@ def test_modo_por_defecto_es_sombra(monkeypatch):
 OBS = Observacion("birra", "Varios", "Gasto", "Birra")
 
 
-def test_candidata_activa_con_dos_cargas_y_conflicto():
-    e = siguiente_estado(None, OBS, "carga1")
+def test_candidata_activa_con_tres_dias_y_conflicto():
+    e = siguiente_estado(None, OBS, "2026-12-01T10:00:00")
     assert (e["estado"], e["observaciones"]) == ("candidata", 1)
-    assert siguiente_estado(e, OBS, "carga1") is None                     # la misma carga no cuenta dos veces
-    e = siguiente_estado(e, OBS, "carga2")
-    assert (e["estado"], e["observaciones"]) == ("activa", 2)
+    assert siguiente_estado(e, OBS, "2026-12-01T10:00:00") is None        # la misma carga no cuenta dos veces
+    assert siguiente_estado(e, OBS, "2026-12-01T21:30:00") is None        # el mismo día tampoco (dos tipeos seguidos)
+    e = siguiente_estado(e, OBS, "2026-12-02T09:00:00")
+    assert (e["estado"], e["observaciones"]) == ("candidata", 2)
+    e = siguiente_estado(e, OBS, "2026-12-05T09:00:00")
+    assert (e["estado"], e["observaciones"]) == ("activa", 3)
     e = siguiente_estado(e, Observacion("birra", "Supermercado", "Gasto", "Birra"), "carga3")
     assert e["estado"] == "en_conflicto" and e["conflicto"] == "Supermercado · Gasto" and e["categoria"] == "Varios"
     assert siguiente_estado(e, OBS, "carga4") is None                     # en conflicto: decide el admin
@@ -89,6 +92,27 @@ def test_no_aprende_lo_que_no_coincide_o_es_inversion(cambio):
     res = {**gasto(0, "Birra", 3000), "categoria": "Varios", **cambio}
     assert not jerga.aprendible(res, Atajo("birra", 3000), CATS)
     assert jerga.aprendible({**gasto(0, "Birra", 3000), "categoria": "Varios"}, Atajo("birra", 3000), CATS)
+
+
+def test_vence_a_los_60_dias_sin_actividad_y_vuelve_a_empezar():
+    activa = {"categoria": "Varios", "tipo": "Gasto", "descripcion": "Birra", "estado": "activa",
+              "observaciones": 3, "ultima_carga": "2026-01-10T10:00:00", "conflicto": None, "ultimo_uso": None}
+    assert not jerga.vencida(activa, date(2026, 3, 11))                   # 60 días justos: todavía no
+    assert jerga.vencida(activa, date(2026, 3, 12))
+    assert not jerga.vencida({**activa, "ultimo_uso": datetime(2026, 3, 1, 12, 0)}, date(2026, 3, 12))  # el atajo la usó
+    assert not jerga.vencida({**activa, "estado": "bloqueada"}, date(2027, 1, 1))  # lo que decidió el admin no vence
+    e = siguiente_estado(activa, Observacion("birra", "Salidas", "Gasto", "Birra"), "2026-03-12T10:00:00")
+    assert (e["estado"], e["observaciones"], e["categoria"]) == ("candidata", 1, "Salidas")  # sin conflicto: de cero
+
+
+def test_vencida_no_se_usa_y_deja_pasar_la_compartida():
+    comp = {"id": 1, "usuario_id": None, "concepto": "birra", "estado": "activa", "categoria": "Varios"}
+    pers = {"id": 2, "usuario_id": 7, "concepto": "birra", "estado": "activa", "categoria": "Supermercado",
+            "ultima_carga": "2026-01-10T10:00:00", "ultimo_uso": None}
+    assert jerga.elegir_entradas([pers], ["birra"], date(2026, 1, 20))["birra"]["id"] == 2
+    assert jerga.elegir_entradas([pers], ["birra"], date(2026, 6, 1)) == {}
+    assert jerga.elegir_entradas([comp, pers], ["birra"], date(2026, 6, 1))["birra"]["id"] == 1
+    assert jerga.elegir_entradas([{**comp, "ultima_carga": "2020-01-01"}], ["birra"], date(2026, 6, 1))["birra"]["id"] == 1
 
 
 def test_personal_antes_que_compartida():
@@ -110,10 +134,10 @@ class RepoMem:
         self.usos, self.diaria, self.movimientos = Counter(), {}, []
         self.falla = False
 
-    def buscar_jerga(self, usuario_id, conceptos):
+    def buscar_jerga(self, usuario_id, conceptos, hoy=None):
         if self.falla:
             raise ConnectionError("sin base")
-        return jerga.elegir_entradas([f for (u, _), f in self.filas.items() if u in (usuario_id, None)], conceptos)
+        return jerga.elegir_entradas([f for (u, _), f in self.filas.items() if u in (usuario_id, None)], conceptos, hoy)
 
     def aprender_jerga(self, usuario_id, observaciones, carga):
         for o in observaciones:
@@ -154,9 +178,12 @@ def cargar(repo, texto, resultados, modo, cliente=YO, now=NOW):
     return res, llamadas
 
 
+DIAS_PARA_ACTIVAR = (3, 2, 1)   # tres días distintos, antes de NOW
+
+
 def activar_birra(repo, modo="sombra", cliente=YO):
-    for minuto in (1, 2):   # dos cargas distintas
-        cargar(repo, "birra 3000", [BIRRA], modo, cliente, NOW.replace(minute=minuto))
+    for dias in DIAS_PARA_ACTIVAR:
+        cargar(repo, "birra 3000", [BIRRA], modo, cliente, NOW - timedelta(days=dias))
 
 
 def test_sombra_aprende_pero_siempre_llama_a_la_ia_y_cuenta_aciertos():
@@ -244,9 +271,9 @@ def test_app_y_bot_dan_lo_mismo(monkeypatch):
 
     monkeypatch.setenv("DICCIONARIO_MODO", "activo")
     app, bot = RepoMem(), RepoMem()
-    for minuto in (1, 2):
-        cargar(app, "birra 3000", [BIRRA], "activo", now=NOW.replace(minute=minuto))
-        p = make_processor([BIRRA], NOW.replace(minute=minuto))
+    for dias in DIAS_PARA_ACTIVAR:
+        cargar(app, "birra 3000", [BIRRA], "activo", now=NOW - timedelta(days=dias))
+        p = make_processor([BIRRA], NOW - timedelta(days=dias))
         FinanceApp(custom_config=FakeConfig(), repo=bot, cliente=YO, borrador=Borrador([["birra 3000"]]),
                    processor=p).run()
     res, llamadas = cargar(app, "birra 4500", [], "activo")
@@ -296,8 +323,8 @@ def test_monto_chico_no_aprende_ni_compara(monkeypatch):
     jerga.config_jerga.cache_clear()
     try:
         repo = RepoMem()
-        for minuto, monto in ((1, 6000), (2, 7000)):
-            cargar(repo, f"birra {monto}", [{**BIRRA, "amount": monto}], "sombra", now=NOW.replace(minute=minuto))
+        for dias, monto in zip(DIAS_PARA_ACTIVAR, (6000, 7000, 8000)):
+            cargar(repo, f"birra {monto}", [{**BIRRA, "amount": monto}], "sombra", now=NOW - timedelta(days=dias))
         _, llamadas = cargar(repo, "birra 1500", [{**BIRRA, "amount": 1500, "categoria": "Supermercado"}], "sombra")
         assert len(llamadas) == 1
         assert repo.filas[(7, "birra")]["estado"] == "activa"            # el monto chico no la contradice
@@ -399,8 +426,8 @@ def test_sin_campos_de_correccion_aprende_como_antes():
 
 def test_la_palabra_corregida_se_reconoce_y_la_mal_escrita_va_a_la_ia():
     repo = RepoMem()
-    for minuto in (1, 2):
-        cargar(repo, "asafo 2000", [ASADO], "activo", now=NOW.replace(minute=minuto))
+    for dias in DIAS_PARA_ACTIVAR:
+        cargar(repo, "asafo 2000", [ASADO], "activo", now=NOW - timedelta(days=dias))
     assert repo.filas[(7, "asado")]["estado"] == "activa"
     res, llamadas = cargar(repo, "asado 3000", [], "activo")
     assert llamadas == [] and res.filas[0][2:5] == ["Asado", "Varios", -3000]

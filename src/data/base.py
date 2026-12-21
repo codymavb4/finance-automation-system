@@ -121,6 +121,14 @@ class RepositorioDatos(ABC):
                         estado: str = "activo") -> None:
         """Da de alta a un cliente. Error si el email ya existe."""
 
+    # Panel de Admin, pestaña Clientes. No son abstractos: con Sheets se administra en la hoja.
+    def listar_clientes(self) -> List[Dict[str, Any]]:
+        """Todos los clientes (cualquier estado) con su cantidad de movimientos y la fecha del último."""
+        return []
+
+    def actualizar_cliente(self, cliente_id: int, nombre: str, estado: str) -> None:
+        raise NotImplementedError("Solo con DATA_BACKEND=postgres.")
+
     # ---------- Movimientos ----------
     @abstractmethod
     def leer_movimientos(self, cliente: Cliente) -> List[Dict[str, Any]]:
@@ -158,8 +166,8 @@ class RepositorioDatos(ABC):
         return []
 
     # ---------- Diccionario de jerga (Paso 6). Sin base (Sheets): vacío y no guarda ----------
-    def buscar_jerga(self, usuario_id: int, conceptos: List[str]) -> Dict[str, Dict[str, Any]]:
-        """{concepto: entrada usable}: la personal activa; si no hay personal, la compartida activa."""
+    def buscar_jerga(self, usuario_id: int, conceptos: List[str], hoy: Any = None) -> Dict[str, Dict[str, Any]]:
+        """{concepto: entrada usable}: la personal activa (no vencida a `hoy`); si no, la compartida activa."""
         return {}
 
     def aprender_jerga(self, usuario_id: int, observaciones: List[Any], carga: str) -> None:

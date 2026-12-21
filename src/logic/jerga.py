@@ -4,7 +4,8 @@ Diccionario de jerga que aprende (Fase 3, Paso 6).
 Para textos simples ("birra 3000", "nafta 20 mil": un solo monto y unas pocas palabras), el
 concepto ("birra") se busca en un diccionario. Lo que la IA responde para esos textos se aprende:
   - Por usuario. Una entrada empieza "candidata" y pasa a "activa" cuando la IA dio la misma
-    categoría y el mismo tipo en 2 cargas distintas. Si después la IA responde otra cosa, queda
+    categoría y el mismo tipo en 3 días distintos (varias cargas del mismo día cuentan una vez).
+    Si una entrada personal no se ve ni se usa en 60 días, vence: no se usa y vuelve a empezar. Si después la IA responde otra cosa, queda
     "en_conflicto" y no se usa hasta que el admin decida. El admin también puede bloquearla.
   - Si la IA elige una categoría que depende del monto (categorias_por_monto, ej. Gastos Hormiga),
     el concepto queda "por_monto" (Depende del monto): va siempre a la IA hasta que el admin decida.
@@ -29,14 +30,15 @@ import os
 import re
 import unicodedata
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from functools import lru_cache
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 from src.logic.private_content import _load
 
 MODOS = ("sombra", "activo")
-COINCIDENCIAS_PARA_ACTIVAR = 2
+COINCIDENCIAS_PARA_ACTIVAR = 3   # en días distintos: dos errores de tipeo seguidos no alcanzan
+DIAS_PARA_VENCER = 60
 USUARIOS_PARA_COMPARTIR = 3
 MAX_PALABRAS = 4
 TIPOS = ("Gasto", "Ingreso")
@@ -185,6 +187,36 @@ def concepto_corregido(concepto: str, res: Dict[str, Any]) -> Optional[str]:
     return nuevo if len(nuevo) <= 40 else None
 
 
+def dia_de(marca: Any) -> Optional[date]:
+    """Día de una marca de carga ("2026-12-21T18:30:00"), de un datetime o de una fecha. None si no es una fecha."""
+    if isinstance(marca, datetime):
+        return marca.date()
+    if isinstance(marca, date):
+        return marca
+    try:
+        return date.fromisoformat(str(marca or "")[:10])
+    except ValueError:
+        return None
+
+
+def ultima_actividad(entrada: Dict[str, Any]) -> Optional[date]:
+    """El último día en que la IA confirmó la entrada o el atajo la usó."""
+    dias = [d for d in (dia_de(entrada.get("ultima_carga")), dia_de(entrada.get("ultimo_uso"))) if d]
+    return max(dias) if dias else None
+
+
+def vencida(entrada: Dict[str, Any], hoy: Optional[date]) -> bool:
+    """Activa o candidata sin actividad en más de DIAS_PARA_VENCER días: no se usa y vuelve a empezar."""
+    ultima = ultima_actividad(entrada)
+    return (hoy is not None and ultima is not None and entrada.get("estado") in ("activa", "candidata")
+            and (hoy - ultima).days > DIAS_PARA_VENCER)
+
+
+def _mismo_dia(a: Any, b: Any) -> bool:
+    da, db = dia_de(a), dia_de(b)
+    return da == db if (da and db) else a == b
+
+
 def siguiente_estado(entrada: Optional[Dict[str, Any]], obs: Observacion, carga: str) -> Optional[Dict[str, Any]]:
     """Qué escribir en la entrada (personal) después de que la IA respondió `obs`. None: no cambia nada."""
     if entrada is not None and entrada["estado"] in ("bloqueada", "en_conflicto", "por_monto"):
@@ -195,13 +227,13 @@ def siguiente_estado(entrada: Optional[Dict[str, Any]], obs: Observacion, carga:
                     "estado": "por_monto", "observaciones": 0, "ultima_carga": carga, "conflicto": None}
         return {**_campos(entrada), "estado": "por_monto", "ultima_carga": carga,
                 "conflicto": f"{obs.categoria} · {obs.tipo}"}
-    if entrada is None:
+    if entrada is None or vencida(entrada, dia_de(carga)):   # nueva, o vencida: empieza de cero
         return {"categoria": obs.categoria, "tipo": obs.tipo, "descripcion": obs.descripcion,
                 "estado": "candidata", "observaciones": 1, "ultima_carga": carga, "conflicto": None}
     if (entrada["categoria"], entrada["tipo"]) != (obs.categoria, obs.tipo):
         return {**_campos(entrada), "estado": "en_conflicto", "conflicto": f"{obs.categoria} · {obs.tipo}"}
-    if entrada.get("ultima_carga") == carga:
-        return None                                      # la misma carga no cuenta dos veces
+    if _mismo_dia(entrada.get("ultima_carga"), carga):
+        return None                                      # el mismo día cuenta una sola vez
     n = int(entrada["observaciones"]) + 1
     return {**_campos(entrada), "observaciones": n, "ultima_carga": carga,
             "estado": "activa" if n >= COINCIDENCIAS_PARA_ACTIVAR else "candidata"}
@@ -211,18 +243,20 @@ def _campos(e: Dict[str, Any]) -> Dict[str, Any]:
     return {k: e.get(k) for k in ("categoria", "tipo", "descripcion", "estado", "observaciones", "ultima_carga", "conflicto")}
 
 
-def elegir_entradas(filas: Iterable[Dict[str, Any]], conceptos: Iterable[str]) -> Dict[str, Dict[str, Any]]:
-    """Qué entrada se usa para cada concepto: la personal activa; si la personal es candidata o no
-    existe, la compartida activa. Personal bloqueada o en conflicto: ninguna (tampoco la compartida)."""
+def elegir_entradas(filas: Iterable[Dict[str, Any]], conceptos: Iterable[str],
+                    hoy: Optional[date] = None) -> Dict[str, Dict[str, Any]]:
+    """Qué entrada se usa para cada concepto: la personal activa; si la personal es candidata, está
+    vencida o no existe, la compartida activa. Personal bloqueada o en conflicto: ninguna (tampoco la
+    compartida). Las compartidas no vencen: las aprobó el admin."""
     filas = list(filas)
     personales = {f["concepto"]: f for f in filas if f.get("usuario_id") is not None}
     compartidas = {f["concepto"]: f for f in filas if f.get("usuario_id") is None and f["estado"] == "activa"}
     res = {}
     for concepto in conceptos:
         p = personales.get(concepto)
-        if p and p["estado"] == "activa":
+        if p and p["estado"] == "activa" and not vencida(p, hoy):
             res[concepto] = dict(p)
-        elif (not p or p["estado"] == "candidata") and concepto in compartidas:
+        elif (not p or p["estado"] in ("candidata", "activa")) and concepto in compartidas:
             res[concepto] = dict(compartidas[concepto])
     return res
 
@@ -260,7 +294,8 @@ class Diccionario:
         if not self.atajos:
             return
         try:
-            self.entradas = self.repo.buscar_jerga(self.usuario_id, sorted({a.concepto for a in self.atajos.values()}))
+            self.entradas = self.repo.buscar_jerga(self.usuario_id, sorted({a.concepto for a in self.atajos.values()}),
+                                                   hoy=dia_de(carga))
         except Exception as e:
             print(f"[WARN] Diccionario de jerga no disponible: {type(e).__name__}")
             self.entradas = {}

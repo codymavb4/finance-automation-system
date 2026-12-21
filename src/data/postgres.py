@@ -171,6 +171,24 @@ class RepositorioPostgres(RepositorioDatos):
         except psycopg.errors.UniqueViolation:
             raise ValueError(f"{email} ya está registrado.") from None
 
+    ESTADOS_CLIENTE = ("activo", "pausado", "pendiente")
+
+    def listar_clientes(self) -> List[Dict[str, Any]]:
+        with self._tx() as cur:
+            cur.execute("select u.id, u.nombre, u.email, u.estado, u.fecha_alta, count(m.id) as movimientos, "
+                        "max(m.cargado_en) as ultimo_movimiento from usuarios u "
+                        "left join movimientos m on m.usuario_id = u.id group by u.id order by u.id")
+            return [dict(f) for f in cur.fetchall()]
+
+    def actualizar_cliente(self, cliente_id: int, nombre: str, estado: str) -> None:
+        nombre = (nombre or "").strip()
+        if not nombre or estado not in self.ESTADOS_CLIENTE:
+            raise ValueError("Nombre vacío o estado inválido.")
+        with self._tx() as cur:
+            cur.execute("update usuarios set nombre = %s, estado = %s where id = %s", (nombre, estado, cliente_id))
+            if cur.rowcount != 1:
+                raise ValueError(f"No existe el cliente {cliente_id}.")
+
     # ---------- Movimientos ----------
     def leer_movimientos(self, cliente: Cliente) -> List[Dict[str, Any]]:
         usuario_id = self._id(cliente)
@@ -237,22 +255,23 @@ class RepositorioPostgres(RepositorioDatos):
     CAMPOS_JERGA = ("categoria", "tipo", "descripcion", "estado", "observaciones", "ultima_carga", "conflicto")
     CONTADORES_JERGA = ("movimientos", "resueltos_sin_ia", "llamadas_evitadas", "sombra_aciertos", "sombra_fallos")
 
-    def buscar_jerga(self, usuario_id: int, conceptos: List[str]) -> Dict[str, Dict[str, Any]]:
+    def buscar_jerga(self, usuario_id: int, conceptos: List[str], hoy: Any = None) -> Dict[str, Dict[str, Any]]:
         if not conceptos:
             return {}
         with self._tx() as cur:
-            cur.execute("select id, usuario_id, concepto, categoria, tipo, descripcion, estado from jerga "
+            cur.execute("select id, usuario_id, concepto, categoria, tipo, descripcion, estado, ultima_carga, "
+                        "ultimo_uso from jerga "
                         "where concepto = any(%s) and (usuario_id = %s or usuario_id is null)",
                         (list(conceptos), usuario_id))
             filas = cur.fetchall()
         from src.logic.jerga import elegir_entradas
-        return elegir_entradas(filas, conceptos)
+        return elegir_entradas(filas, conceptos, hoy)
 
     def aprender_jerga(self, usuario_id: int, observaciones: List[Any], carga: str) -> None:
         from src.logic.jerga import siguiente_estado
         with self._tx() as cur:
             for obs in observaciones:
-                cur.execute("select id, " + ", ".join(self.CAMPOS_JERGA) + " from jerga "
+                cur.execute("select id, ultimo_uso, " + ", ".join(self.CAMPOS_JERGA) + " from jerga "
                             "where usuario_id = %s and concepto = %s for update", (usuario_id, obs.concepto))
                 actual = cur.fetchone()
                 nuevo = siguiente_estado(actual, obs, carga)
@@ -284,9 +303,11 @@ class RepositorioPostgres(RepositorioDatos):
 
     def listar_jerga(self) -> List[Dict[str, Any]]:
         with self._tx() as cur:
-            cur.execute("select j.id, j.usuario_id, coalesce(u.nombre, '') as usuario, j.concepto, j.categoria, j.tipo, "
-                        "j.descripcion, j.estado, j.observaciones, j.conflicto, j.usos, j.ultimo_uso "
-                        "from jerga j left join usuarios u on u.id = j.usuario_id "
+            # Sin nombres ni emails: solo si es personal o compartida y cuántos usuarios tienen el concepto
+            cur.execute("select j.id, j.usuario_id, j.concepto, j.categoria, j.tipo, j.descripcion, j.estado, "
+                        "j.observaciones, j.conflicto, j.usos, j.ultimo_uso, j.ultima_carga, "
+                        "count(*) filter (where j.usuario_id is not null) over (partition by j.concepto) as usuarios "
+                        "from jerga j "
                         "order by case j.estado when 'en_conflicto' then 0 when 'por_monto' then 1 "
                         "when 'activa' then 2 when 'candidata' then 3 else 4 end, j.usos desc, j.concepto")
             return [dict(f) for f in cur.fetchall()]
@@ -336,11 +357,14 @@ class RepositorioPostgres(RepositorioDatos):
             cur.execute("update jerga set estado = 'bloqueada', actualizada_en = now() where id = %s", (entrada_id,))
 
     def resolver_jerga(self, entrada_id: int, categoria: str, tipo: str) -> None:
-        """El admin decide un conflicto: la entrada queda activa con esa categoría y tipo."""
+        """El admin decide un conflicto: la entrada queda activa con esa categoría y tipo, desde hoy (para el vencimiento)."""
+        from src.logic.jerga import COINCIDENCIAS_PARA_ACTIVAR
         with self._tx() as cur:
             cur.execute("update jerga set categoria = %s, tipo = %s, estado = 'activa', conflicto = null, "
-                        "observaciones = greatest(observaciones, 2), actualizada_en = now() where id = %s",
-                        (categoria, tipo, entrada_id))
+                        "observaciones = greatest(observaciones, %s), actualizada_en = now(), "
+                        "ultima_carga = to_char(now() at time zone 'America/Argentina/Buenos_Aires', "
+                        "'YYYY-MM-DD\"T\"HH24:MI:SS') where id = %s",
+                        (categoria, tipo, COINCIDENCIAS_PARA_ACTIVAR, entrada_id))
 
     # ---------- Precios (Paso 7) ----------
     def guardar_precios(self, cotizaciones: List[Any]) -> None:

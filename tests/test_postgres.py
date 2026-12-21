@@ -232,7 +232,7 @@ def test_ultimo_precio_conocido(repo):
 
 @db
 def test_diccionario_de_jerga(repo):
-    """Paso 6: aprende por usuario, activa con 2 cargas, compartida con 3 usuarios, contadores y acciones del admin."""
+    """Paso 6: aprende por usuario, activa en 3 días, vence a los 60, compartida con 3 usuarios y acciones del admin."""
     from datetime import date
     from src.logic.jerga import Observacion
     ids = []
@@ -241,12 +241,16 @@ def test_diccionario_de_jerga(repo):
         ids.append(repo.buscar_cliente_activo(f"prueba-{letra}@test.com").id)
     obs = Observacion("zzbirra", "Varios", "Gasto", "Birra")
     for uid in ids[:3]:
-        repo.aprender_jerga(uid, [obs], "carga1")
+        repo.aprender_jerga(uid, [obs], "2026-12-01T10:00:00")
         assert repo.buscar_jerga(uid, ["zzbirra"]) == {}                     # candidata: no se usa
-        repo.aprender_jerga(uid, [obs], "carga1")                            # misma carga: no cuenta
-        repo.aprender_jerga(uid, [obs], "carga2")
+        repo.aprender_jerga(uid, [obs], "2026-12-01T22:00:00")              # mismo día: no cuenta
+        repo.aprender_jerga(uid, [obs], "2026-12-02T10:00:00")
+        assert repo.buscar_jerga(uid, ["zzbirra"]) == {}                     # dos días: todavía candidata
+        repo.aprender_jerga(uid, [obs], "2026-12-03T10:00:00")
     entrada = repo.buscar_jerga(ids[0], ["zzbirra"])["zzbirra"]
     assert (entrada["usuario_id"], entrada["estado"], entrada["categoria"]) == (ids[0], "activa", "Varios")
+    assert repo.buscar_jerga(ids[0], ["zzbirra"], hoy=date(2026, 12, 20))["zzbirra"]["usuario_id"] == ids[0]
+    assert repo.buscar_jerga(ids[0], ["zzbirra"], hoy=date(2027, 3, 1)) == {}  # vencida (sin compartida todavía)
     assert repo.buscar_jerga(ids[3], ["zzbirra"]) == {}                      # otro usuario no la ve
 
     candidatas = [c for c in repo.jerga_para_compartir() if c["concepto"] == "zzbirra"]
@@ -258,9 +262,11 @@ def test_diccionario_de_jerga(repo):
     repo.aprender_jerga(ids[0], [Observacion("zzbirra", "Supermercado", "Gasto", "Birra")], "carga3")
     assert repo.buscar_jerga(ids[0], ["zzbirra"]) == {}                      # en conflicto: ni la compartida
     mia = next(e for e in repo.listar_jerga() if e["concepto"] == "zzbirra" and e["usuario_id"] == ids[0])
-    assert (mia["estado"], mia["conflicto"], mia["usuario"]) == ("en_conflicto", "Supermercado · Gasto", "A")
+    assert (mia["estado"], mia["conflicto"], mia["usuarios"]) == ("en_conflicto", "Supermercado · Gasto", 3)
+    assert "usuario" not in mia and "email" not in mia                     # el panel no recibe nombres
     repo.resolver_jerga(mia["id"], "Supermercado", "Gasto")
-    assert repo.buscar_jerga(ids[0], ["zzbirra"])["zzbirra"]["categoria"] == "Supermercado"
+    resuelta = repo.buscar_jerga(ids[0], ["zzbirra"], hoy=date.today())["zzbirra"]   # desde hoy: no vencida
+    assert resuelta["categoria"] == "Supermercado"
     repo.usar_jerga([mia["id"], mia["id"]])
     repo.bloquear_jerga(mia["id"])
     mia = next(e for e in repo.listar_jerga() if e["id"] == mia["id"])
@@ -280,3 +286,20 @@ def test_diccionario_de_jerga(repo):
     repo.contar_jerga(hoy, "sombra", {"movimientos": 1, "sombra_aciertos": 1, "sombra_fallos": 1})
     r = repo.resumen_jerga()["sombra"]
     assert r["sombra_aciertos_total"] - antes == 2 and r["sombra_fallos_7d"] >= 1
+
+
+@db
+def test_clientes_del_panel(repo):
+    """Pestaña Clientes: lista con cantidad de movimientos, cambiar nombre y pausar."""
+    import pytest
+    repo.agregar_cliente("prueba-panel@test.com", "Viejo Nombre")
+    c = next(x for x in repo.listar_clientes() if x["email"] == "prueba-panel@test.com")
+    assert (c["nombre"], c["estado"], c["movimientos"], c["ultimo_movimiento"]) == ("Viejo Nombre", "activo", 0, None)
+    repo.actualizar_cliente(c["id"], " Nuevo ", "pausado")
+    c = next(x for x in repo.listar_clientes() if x["id"] == c["id"])
+    assert (c["nombre"], c["estado"]) == ("Nuevo", "pausado")
+    assert repo.buscar_cliente_activo("prueba-panel@test.com") is None      # pausado: no entra
+    with pytest.raises(ValueError):
+        repo.actualizar_cliente(c["id"], "", "activo")
+    with pytest.raises(ValueError):
+        repo.actualizar_cliente(c["id"], "X", "borrado")

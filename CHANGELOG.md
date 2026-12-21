@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased] - Phase 3: admin panel in tabs
+### Added
+- The admin panel is split into tabs: client onboarding, **Clients**, AI health and slang dictionary.
+- **Clients** tab: every client with status, sign-up date, number of movements and last movement; rename a client and pause or activate it (admin accounts cannot be paused from there).
+
+### Changed
+- Slang dictionary: an entry becomes active after the AI gives the same category on **3 different days** (was 2 loads, even on the same day). A personal entry with no activity for 60 days expires: it is not used and starts over. Shared entries and admin decisions do not expire; resolving a conflict counts as activity.
+- The dictionary table no longer shows user names: "Scope" says Personal or Shared, plus how many users have that word.
+
 ## [Unreleased] - Phase 3: removing what is no longer used
 ### Removed
 - Template-based onboarding: copying the master template (Apps Script web app `apps_script/alta_clientes.gs` or the Service Account), the clean-template check and the template field in the admin panel. Onboarding only adds the client to Supabase; with `DATA_BACKEND=sheets` it now shows a clear error.

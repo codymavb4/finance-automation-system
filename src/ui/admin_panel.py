@@ -22,7 +22,6 @@ def render_salud_ia():
     from src.data import obtener_repositorio
     from src.logic import salud_ia
 
-    st.header("🤖 Salud de la IA")
     try:
         resumen = obtener_repositorio().resumen_llamadas_ia()
     except Exception as e:
@@ -54,7 +53,6 @@ def render_diccionario():
     from src.services.secrets_helper import get_setting
 
     modo = jerga.modo_diccionario(get_setting("DICCIONARIO_MODO"))
-    st.header("📖 Diccionario de jerga")
     st.caption("Modo **sombra**: todo va a la IA; el diccionario aprende y se compara con ella."
                if modo == "sombra" else "Modo **activo**: lo conocido se resuelve sin llamar a la IA.")
     repo = obtener_repositorio()
@@ -106,8 +104,8 @@ def render_diccionario():
     tabla = pd.DataFrame([{
         "Concepto": e["concepto"], "Categoría": e["categoria"], "Tipo": e["tipo"],
         "Estado": jerga.ESTADOS.get(e["estado"], e["estado"]), "Coincidencias": e["observaciones"],
-        "Usos": e["usos"], "Último uso": e["ultimo_uso"].strftime("%d/%m/%y") if e["ultimo_uso"] else "—",
-        "Alcance": _alcance(e),
+        "Usos": e["usos"], "Última vez": _ultima_vez(e),
+        "Alcance": _alcance(e), "Usuarios": e["usuarios"],
         "IA respondió": e["conflicto"] or "",
     } for e in entradas])
     estados = st.multiselect("Estado", list(jerga.ESTADOS.values()), default=list(jerga.ESTADOS.values()),
@@ -115,8 +113,8 @@ def render_diccionario():
     st.dataframe(tabla[tabla["Estado"].isin(estados)], width="stretch", hide_index=True)
 
     # Acciones sobre una entrada (cada una pide confirmar)
-    opciones = {f"{e['concepto']} · {_alcance(e)} "
-                f"({jerga.ESTADOS.get(e['estado'])})": e for e in entradas}
+    opciones = {f"{e['concepto']} · {_alcance(e)} ({jerga.ESTADOS.get(e['estado'])}) · #{e['id']}": e
+                for e in entradas}
     elegida = st.selectbox("Entrada", list(opciones), key="jerga_entrada")
     e = opciones[elegida]
     accion = st.radio("Acción", ["Resolver (dejarla activa)", "Bloquear", "Borrar"], horizontal=True, key="jerga_accion")
@@ -146,10 +144,19 @@ def hora_de_lectura(ahora=None) -> str:
 
 
 def _alcance(entrada) -> str:
-    """Nombre visible del usuario (nunca el email), o "Compartida"."""
-    if entrada["usuario_id"] is None:
-        return "Compartida"
-    return entrada["usuario"] or f"Usuario {entrada['usuario_id']}"
+    """"Personal" (de un usuario, sin decir de quién) o "Compartida" (la aprobó el admin para todos)."""
+    return "Compartida" if entrada["usuario_id"] is None else "Personal"
+
+
+def _ultima_vez(entrada) -> str:
+    """Último día en que la IA confirmó la palabra o el atajo la usó; "(vencida)" si pasaron más de 60 días."""
+    from datetime import date
+    from src.logic import jerga
+    dia = jerga.ultima_actividad(entrada)
+    if dia is None:
+        return "—"
+    vencida = entrada["usuario_id"] is not None and jerga.vencida(entrada, date.today())
+    return dia.strftime("%d/%m/%y") + (" (vencida)" if vencida else "")
 
 
 def _config():
@@ -162,13 +169,29 @@ def render_admin_panel():
     if not is_admin(st.session_state.get('user_email')):
         st.error("⛔ Acceso restringido.")
         st.stop()
-    
-    # --- 🎛️ PANEL DE CONTROL ---
-    st.title("🎛️ Panel de Alta de Clientes")
+
+    st.title("🎛️ Panel de Admin")
+    alta, clientes, salud, diccionario = st.tabs(["➕ Alta de clientes", "👥 Clientes", "🤖 Salud de la IA",
+                                                  "📖 Diccionario de jerga"])
+    with alta:
+        render_alta()
+    with clientes:
+        render_clientes()
+    with salud:
+        render_salud_ia()
+    with diccionario:
+        render_diccionario()
+
+    st.divider()
+    # Botón de Volver al Dashboard (Home)
+    if st.button("⬅️ Volver al Dashboard"):
+        st.session_state['show_admin_panel'] = False
+        st.rerun()
+
+
+def render_alta():
     if not alta_solo_en_base():
         st.warning("⚠️ El alta de clientes necesita DATA_BACKEND=postgres.")
-
-    # Formulario de Alta
     with st.form("new_client_form"):
         col1, col2 = st.columns(2)
         with col1:
@@ -189,14 +212,47 @@ def render_admin_panel():
             else:
                 st.error(f"❌ No se pudo dar de alta: {resultado.get('error')}")
 
-    st.divider()
-    render_salud_ia()
 
-    st.divider()
-    render_diccionario()
+ESTADOS_CLIENTE = {"activo": "Activo", "pausado": "Pausado", "pendiente": "Pendiente"}
 
-    st.divider()
-    # Botón de Volver al Dashboard (Home)
-    if st.button("⬅️ Volver al Dashboard"):
-        st.session_state['show_admin_panel'] = False
-        st.rerun()
+
+def render_clientes():
+    """Lista de clientes: cambiar el nombre visible y pausar o activar."""
+    from src.data import obtener_repositorio
+    repo = obtener_repositorio()
+    try:
+        lista = repo.listar_clientes()
+    except Exception as e:
+        st.error(f"No se pudo leer la lista de clientes: {type(e).__name__}")
+        return
+    if not lista:
+        st.caption("No hay clientes (o DATA_BACKEND no es postgres).")
+        return
+
+    st.dataframe(pd.DataFrame([{
+        "Nombre": c["nombre"], "Email": c["email"], "Estado": ESTADOS_CLIENTE.get(c["estado"], c["estado"]),
+        "Alta": c["fecha_alta"].strftime("%d/%m/%y") if c["fecha_alta"] else "—",
+        "Movimientos": c["movimientos"],
+        "Último movimiento": c["ultimo_movimiento"].strftime("%d/%m/%y") if c["ultimo_movimiento"] else "—",
+    } for c in lista]), width="stretch", hide_index=True)
+
+    st.subheader("Editar cliente")
+    opciones = {f"{c['nombre'] or '(sin nombre)'} · {c['email']}": c for c in lista}
+    c = opciones[st.selectbox("Cliente", list(opciones), key="cliente_elegido")]
+    nombre = st.text_input("Nombre visible", value=c["nombre"], key=f"cliente_nombre_{c['id']}")
+    estados = list(ESTADOS_CLIENTE)
+    es_admin = is_admin(c["email"])
+    estado = st.radio("Estado", estados, index=estados.index(c["estado"]) if c["estado"] in estados else 0,
+                      format_func=ESTADOS_CLIENTE.get, horizontal=True, key=f"cliente_estado_{c['id']}",
+                      disabled=es_admin,
+                      help="Pausado: no entra a la app y el bot no lo procesa. Sus datos no se borran.")
+    if es_admin:
+        st.caption("Es una cuenta de admin: no se puede pausar desde acá.")
+    cambia = (nombre.strip(), estado) != (c["nombre"], c["estado"])
+    if st.button("Guardar", disabled=not cambia or not nombre.strip(), key="cliente_guardar"):
+        try:
+            repo.actualizar_cliente(c["id"], nombre, c["estado"] if es_admin else estado)
+            st.success("Listo.")
+            st.rerun()
+        except Exception as e:
+            st.error(f"No se pudo guardar: {e}")
