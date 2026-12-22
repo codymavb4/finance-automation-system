@@ -1,0 +1,49 @@
+name: Chequeo de modelos de IA
+
+# Prueba cada modelo de la lista con frases de respuesta conocida (scripts/chequeo_ia.py).
+# Por ahora SOLO INFORMA: no cambia ninguna lista. Termina en rojo (y GitHub avisa por mail)
+# si en alguna lista no aprobó ningún modelo.
+on:
+  # Hasta el 25/12/2026 corre solo al subir cambios a esta rama (GitHub muestra "Run workflow"
+  # solo para los workflows que están en main). Al unirla a main se saca este bloque.
+  push:
+    branches:
+      - chequeo-ia-diario
+  workflow_dispatch: # a mano, desde Actions > Chequeo de modelos de IA > Run workflow (cuando esté en main)
+  # Horario automático: se activa recién el 25/12/2026 (decisión de Juan).
+  # GitHub usa UTC: '0 0 * * *' = 00:00 UTC = 21:00 en Argentina (UTC-3, sin horario de verano),
+  # 3 horas antes del bot ('0 3 * * *' = 00:00 en Argentina).
+  # schedule:
+  #   - cron: '0 0 * * *'
+
+jobs:
+  chequeo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Chequear modelos
+        env:
+          # Las mismas claves y el mismo prompt privado que el bot
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          PARSER_RULES: ${{ secrets.PARSER_RULES }}
+          KEYWORDS_JSON: ${{ secrets.KEYWORDS_JSON }}
+          # Listas (variables del repo, no secrets): la del bot y, opcional, la de la app
+          MODELOS_IA: ${{ vars.MODELOS_IA }}
+          MODELOS_IA_APP: ${{ vars.MODELOS_IA_APP }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: python scripts/chequeo_ia.py
