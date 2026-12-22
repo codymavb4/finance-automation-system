@@ -60,7 +60,7 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 
 El objetivo es pasar de una hoja de Google por cliente, procesada una vez por día, a una base de datos real con carga en el momento desde una app propia.
 
-> 📍 **Dónde estamos (21/12/2026):** la app web y el bot nocturno trabajan sobre la base de datos; los movimientos se cargan desde el celular y se ven al instante, CEDEARs y cripto se valúan a precio real, el diccionario de jerga aprende en modo sombra y el panel de admin quedó en pestañas. Lo que sigue está ordenado por dependencias: cada paso necesita el anterior.
+> 📍 **Dónde estamos (22/12/2026):** la app web y el bot nocturno trabajan sobre la base de datos; los movimientos se cargan desde el celular y se ven al instante, CEDEARs y cripto se valúan a precio real, el diccionario de jerga aprende en modo sombra y el panel de admin quedó en pestañas. Lo que sigue está ordenado por dependencias: cada paso necesita el anterior.
 
 **Hecho**
 - [x] **Base de datos y migración:** Supabase (PostgreSQL) con seguridad por fila ([`db/schema.sql`](db/schema.sql)); las hojas se migraron comparando cantidades y totales por cliente ([`scripts/migrar_a_supabase.py`](scripts/migrar_a_supabase.py))
@@ -72,11 +72,11 @@ El objetivo es pasar de una hoja de Google por cliente, procesada una vez por d�
 - [x] **Limpieza y panel de admin:** fuera el alta por plantilla, su Apps Script y el mantenimiento de Drive. El panel quedó en pestañas: alta, clientes (nombre y pausar o activar), salud de la IA y diccionario, sin mostrar nombres en el diccionario
 
 **Lo que sigue, por dependencias**
-1. [ ] **IA que se repara sola** (tolerancia a fallos): el reemplazo se busca antes de que un modelo falle, no mientras el usuario espera
-   - [ ] Chequeo diario automático (GitHub Actions): prueba cada modelo de la lista con frases de ejemplo de respuesta conocida ("súper 15 lucas" → Supermercado, -15000)
-   - [ ] Si un modelo desaparece o falla la prueba, pide a cada proveedor los modelos disponibles para las claves cargadas, prueba los candidatos con las mismas frases y suma a la cadena solo los que aciertan
-   - [ ] En el panel de admin: qué modelo se agregó o se sacó y por qué, con opción de volver atrás
-   - [ ] Último recurso: si fallan todos en el momento, la carga queda pendiente y se procesa cuando vuelva la IA, en vez de mostrar un error
+1. [ ] **IA que se repara sola** (tolerancia a fallos): el reemplazo se busca antes de que un modelo falle, no mientras el usuario espera. Va primero porque la beta con usuarios reales no puede perder cargas
+   - [ ] Chequeo diario (GitHub Actions, 21 h): prueba cada modelo de la lista con frases de respuesta conocida, con el monto exacto e incluidas frases con "lucas" y "k" para atrapar errores de ×1000. Al principio solo informa
+   - [ ] Cargas pendientes: si fallan todos los modelos en el momento, el texto queda guardado y se procesa cuando vuelva la IA, con la hora original (misma fecha y cotización), en vez de mostrar un error
+   - [ ] Lista de modelos en la base y búsqueda de reemplazos: si un modelo desaparece o falla la prueba, se piden a cada proveedor los modelos disponibles para las claves cargadas y se prueban con las mismas frases. Los que aprueban entran solos al final de la cadena. Los que el proveedor da por muertos salen solos; los que solo fallan la prueba pasan al final y salen si fallan dos días seguidos. Desde esta parte, el bot nocturno arranca recién cuando termina el chequeo
+   - [ ] En el panel de admin: lista vigente, último chequeo e historial de cambios con su motivo, con opción de volver a la lista anterior
 2. [ ] **API con FastAPI y seguridad por fila:** cada movimiento se procesa y se guarda al instante, con la cotización de ese momento, y el acceso a la base pasa a un rol limitado que respeta la seguridad por fila
 3. [ ] **Editar y borrar movimientos** desde la app (y que el diccionario deje de aprender de lo que el usuario corrigió)
    - [ ] En el Historial, mostrar el texto original que escribió el usuario cuando difiere de la descripción (por ejemplo, si la IA corrigió un error de tipeo)
