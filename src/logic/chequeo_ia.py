@@ -5,6 +5,10 @@ Le manda a cada modelo de la lista, en UNA llamada y con el mismo prompt real de
 unas frases de ejemplo cuya respuesta correcta se conoce, y compara categoría, tipo, monto
 y, en las inversiones, el activo. Por ahora SOLO INFORMA: no cambia ninguna lista.
 
+Si un modelo no respondió por un error pasajero (429, 5xx o demora), al final de la corrida
+se espera unos minutos y se lo prueba UNA vez más. Solo cuenta como falla si respondió mal o
+si siguió sin responder después de ese reintento.
+
 Las frases son genéricas (el repo es público): no usan la jerga privada del prompt.
 Hay frases con "lucas" y con "k" para atrapar modelos que multiplican o dividen por 1000.
 El monto tiene que coincidir EXACTO y ser positivo: el signo lo pone el processor según
@@ -18,6 +22,7 @@ palabras clave, jerga) y recorta los textos largos. El prompt nunca se imprime.
 import contextlib
 import io
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
@@ -93,9 +98,51 @@ class Resultado:
     fallas: List[str] = field(default_factory=list)
     log: List[str] = field(default_factory=list)   # lo que imprimió la cadena de modelos, ya limpio
 
+    reintentado: bool = False       # se volvió a probar al final de la corrida por un error pasajero
+
     @property
     def aprobado(self) -> bool:
         return self.error is None and self.aciertos == self.total
+
+    @property
+    def pasajero(self) -> bool:
+        """No respondió por un límite de uso (429), un error del servidor (5xx) o una demora.
+        Un modelo que respondió mal NO es pasajero: eso es una falla de verdad."""
+        return bool(self.error) and es_error_pasajero(self.error)
+
+
+# 429/5xx con el formato de los proveedores OpenAI-compatibles ("HTTP 429") y de Gemini
+# ("429 RESOURCE_EXHAUSTED", "503 UNAVAILABLE", "504 DEADLINE_EXCEEDED"), y las demoras.
+_PASAJERO = re.compile(
+    r"HTTP (408|425|429|5\d\d)\b|\b(429|5\d\d) [A-Z_]{4,}|RESOURCE_EXHAUSTED|UNAVAILABLE|DEADLINE_EXCEEDED"
+    r"|tiempo agotado|sin tiempo|timed? ?out",
+    re.IGNORECASE)
+
+ESPERA_REINTENTO = 120.0   # segundos antes del único reintento (se cambia con CHEQUEO_ESPERA_REINTENTO)
+
+
+def es_error_pasajero(error: str) -> bool:
+    return bool(_PASAJERO.search(error or ""))
+
+
+def reintentar_pasajeros(resultados: List[Resultado], probar: Callable[[Resultado], Resultado],
+                         esperar: Callable[[float], None] = time.sleep,
+                         segundos: Optional[float] = None) -> List[Resultado]:
+    """Al final de la corrida: si hubo errores pasajeros, espera UNA vez y vuelve a probar esos
+    modelos UNA sola vez. El resultado del reintento reemplaza al primero (queda marcado)."""
+    pendientes = [i for i, r in enumerate(resultados) if r.pasajero]
+    if not pendientes:
+        return resultados
+    if segundos is None:
+        segundos = float(os.getenv("CHEQUEO_ESPERA_REINTENTO") or ESPERA_REINTENTO)
+    print(f">>> {len(pendientes)} modelo(s) con error pasajero: reintento en {segundos:.0f} s.")
+    esperar(segundos)
+    nuevos = list(resultados)
+    for i in pendientes:
+        r = probar(resultados[i])
+        r.reintentado = True
+        nuevos[i] = r
+    return nuevos
 
 
 def _numero(valor: Any) -> Optional[float]:
@@ -173,6 +220,8 @@ def resumen_markdown(resultados: List[Resultado]) -> str:
     lineas = ["| Modo | Modelo | Resultado | Aciertos | Tiempo |", "|---|---|---|---|---|"]
     for r in resultados:
         estado = "✅ aprobado" if r.aprobado else ("⚠️ " + r.error if r.error else "❌ falló")
+        if r.reintentado:
+            estado += " (en el reintento)"
         tiempo = f"{r.segundos:.1f} s" if r.segundos is not None else "—"
         lineas.append(f"| {r.modo} | `{r.modelo}` | {estado} | {r.aciertos}/{r.total} | {tiempo} |")
     detalles = [f"- `{r.modelo}` ({r.modo}): {f}" for r in resultados for f in r.fallas]

@@ -5,7 +5,8 @@ Chequeo diario de los modelos de IA (solo informa). Lo corre .github/workflows/c
     python scripts/chequeo_ia.py --modo app   # solo una
 
 Sale con error (GitHub marca el job en rojo y avisa por mail) si en alguna lista no aprobó
-ningún modelo. Si solo falla alguno, avisa sin cortar.
+ningún modelo. Si solo falla alguno, avisa sin cortar. Los que no respondieron por un error
+pasajero (429, 5xx o demora) se vuelven a probar una vez al final, después de esperar 2 minutos.
 """
 import argparse
 import os
@@ -13,7 +14,8 @@ import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from src.logic.chequeo_ia import chequear_modelo, fragmentos_privados, listas_sin_aprobados, resumen_markdown  # noqa: E402
+from src.logic.chequeo_ia import (chequear_modelo, fragmentos_privados, listas_sin_aprobados,  # noqa: E402
+                                  reintentar_pasajeros, resumen_markdown)
 from src.logic.llm_parser import LLMTransactionParser  # noqa: E402
 from src.logic.modelos_ia import leer_lista  # noqa: E402
 from src.logic.private_content import describe_sources  # noqa: E402
@@ -37,6 +39,19 @@ def main(argv=None) -> int:
         return get_setting(clave)
 
     fragmentos = fragmentos_privados()   # lo que nunca puede salir en el log
+    modelos_de = {}                      # (modo, etiqueta) -> Modelo, para el reintento
+
+    def probar(m, modo):
+        r = chequear_modelo(m, modo, lambda cadena: LLMTransactionParser(
+            config, rapido=(modo == "app"), cadena=cadena), leer, fragmentos=fragmentos)
+        for linea in r.log:
+            print(f"      {linea}")
+        print(f"    {r.modelo} ({modo}): {'APROBADO' if r.aprobado else 'FALLÓ'} {r.aciertos}/{r.total}"
+              f"{f' en {r.segundos:.1f} s' if r.segundos is not None else ''}{f' · {r.error}' if r.error else ''}")
+        for f in r.fallas:
+            print(f"      - {f}")
+        return r
+
     resultados = []
     for modo in ([opciones.modo] if opciones.modo else ["bot", "app"]):
         texto = get_setting(LISTAS[modo])
@@ -46,17 +61,17 @@ def main(argv=None) -> int:
         modelos = leer_lista(texto, get_setting("GEMINI_MODEL"))
         print(f">>> Lista {modo}: {', '.join(m.etiqueta for m in modelos)}")
         for m in modelos:
-            r = chequear_modelo(m, modo, lambda cadena, modo=modo: LLMTransactionParser(
-                config, rapido=(modo == "app"), cadena=cadena), leer, fragmentos=fragmentos)
-            for linea in r.log:
-                print(f"      {linea}")
-            print(f"    {r.modelo}: {'APROBADO' if r.aprobado else 'FALLÓ'} {r.aciertos}/{r.total}"
-                  f"{f' en {r.segundos:.1f} s' if r.segundos is not None else ''}{f' · {r.error}' if r.error else ''}")
-            for f in r.fallas:
-                print(f"      - {f}")
-            if not r.aprobado and os.getenv("GITHUB_ACTIONS"):
-                print(f"::warning::{r.modelo} ({modo}) no aprobó el chequeo: {r.error or f'{r.aciertos}/{r.total}'}")
-            resultados.append(r)
+            modelos_de[(modo, m.etiqueta)] = m
+            resultados.append(probar(m, modo))
+
+    # Un 429, un 5xx o una demora no es una falla del modelo: se lo prueba una vez más al final.
+    resultados = reintentar_pasajeros(resultados, lambda r: probar(modelos_de[(r.modo, r.modelo)], r.modo))
+
+    if os.getenv("GITHUB_ACTIONS"):
+        for r in resultados:
+            if not r.aprobado:
+                print(f"::warning::{r.modelo} ({r.modo}) no aprobó el chequeo"
+                      f"{' (tampoco en el reintento)' if r.reintentado else ''}: {r.error or f'{r.aciertos}/{r.total}'}")
 
     resumen = resumen_markdown(resultados)
     print("\n" + resumen)

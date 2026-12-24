@@ -138,6 +138,76 @@ def test_solo_falla_el_job_si_en_una_lista_no_aprobo_nadie():
     assert "✅ aprobado" in tabla and "⚠️ sin clave" in tabla
 
 
+# ---------- Reintento de errores pasajeros ----------
+
+@pytest.mark.parametrize("error", [
+    'Ningún modelo respondió. openrouter/z-ai/glm:free (intento 1): openrouter HTTP 429: "temporarily rate-limited"',
+    "Ningún modelo respondió. groq/x (intento 2): groq HTTP 503: overloaded",
+    "Ningún modelo respondió. gemini/x (intento 1): gemini: ServerError: 504 DEADLINE_EXCEEDED",
+    "Ningún modelo respondió. gemini/x (intento 1): gemini: ClientError: 429 RESOURCE_EXHAUSTED",
+    "Ningún modelo respondió. groq/x (intento 1): groq: tiempo agotado (300 s)",
+    "Ningún modelo respondió a tiempo. gemini/x: sin tiempo (plazo de 25 s)",
+    "Ningún modelo respondió. cerebras/x (intento 1): cerebras: ReadTimeout",
+])
+def test_errores_pasajeros(error):
+    assert chequeo_ia.es_error_pasajero(error)
+    assert Resultado("m", "bot", error=error).pasajero
+
+
+@pytest.mark.parametrize("error", [
+    "sin clave",
+    "respuesta vacía o con otro formato",
+    "Ningún modelo respondió. groq/x (intento 1): groq HTTP 401: invalid api key",
+    "Ningún modelo respondió. gemini/x (intento 1): gemini: ClientError: 404 NOT_FOUND model",
+    "Ningún modelo respondió. groq/x (intento 1): groq: respuesta cortada por largo",
+])
+def test_errores_que_no_se_reintentan(error):
+    assert not Resultado("m", "bot", error=error).pasajero
+
+
+def test_respondio_mal_no_es_pasajero():
+    assert not Resultado("m", "bot", aciertos=3).pasajero          # 3/8 sin error: falla de verdad
+    assert not Resultado("m", "bot", aciertos=len(FRASES)).pasajero
+
+
+def test_reintenta_una_sola_vez_y_solo_los_pasajeros():
+    ok = Resultado("a", "bot", aciertos=len(FRASES))
+    mal = Resultado("b", "bot", aciertos=3)
+    limite = Resultado("c", "bot", error="openrouter HTTP 429: rate-limited")
+    app_lento = Resultado("c", "app", error="groq: tiempo agotado (12 s)")
+    esperas, probados = [], []
+
+    def probar(r):
+        probados.append((r.modo, r.modelo))
+        return Resultado(r.modelo, r.modo, aciertos=len(FRASES)) if r.modo == "bot" else \
+            Resultado(r.modelo, r.modo, error="groq: tiempo agotado (12 s)")
+
+    nuevos = chequeo_ia.reintentar_pasajeros([ok, mal, limite, app_lento], probar, esperas.append, segundos=120)
+    assert esperas == [120]                                    # una sola espera para todos
+    assert probados == [("bot", "c"), ("app", "c")]            # el que respondió mal no se reintenta
+    assert [r.aprobado for r in nuevos] == [True, False, True, False]
+    assert [r.reintentado for r in nuevos] == [False, False, True, True]
+    tabla = chequeo_ia.resumen_markdown(nuevos)
+    assert "✅ aprobado (en el reintento)" in tabla and "tiempo agotado (12 s) (en el reintento)" in tabla
+
+
+def test_sin_pasajeros_no_espera(monkeypatch):
+    monkeypatch.setenv("CHEQUEO_ESPERA_REINTENTO", "5")
+    esperas = []
+    res = [Resultado("a", "bot", aciertos=len(FRASES)), Resultado("b", "bot", error="sin clave")]
+    assert chequeo_ia.reintentar_pasajeros(res, pytest.fail, esperas.append) == res and esperas == []
+    res.append(Resultado("c", "bot", error="groq HTTP 500: x"))
+    chequeo_ia.reintentar_pasajeros(res, lambda r: Resultado(r.modelo, r.modo), esperas.append)
+    assert esperas == [5.0]                                    # la espera se cambia con la variable
+
+
+def test_la_espera_por_defecto_entra_en_el_tiempo_del_job():
+    with open(os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "chequeo_ia.yml"),
+              encoding="utf-8") as f:
+        minutos = int(re.search(r"timeout-minutes:\s*(\d+)", f.read()).group(1))
+    assert chequeo_ia.ESPERA_REINTENTO <= 180 and minutos >= 30
+
+
 # ---------- Workflow ----------
 def test_workflow_solo_a_mano_y_horario_en_utc_antes_del_bot():
     texto = open(os.path.join(RAIZ, ".github", "workflows", "chequeo_ia.yml"), encoding="utf-8").read()
