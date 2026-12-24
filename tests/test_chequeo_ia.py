@@ -266,3 +266,35 @@ def test_fragmentos_privados_toma_las_lineas_del_contenido_privado(monkeypatch):
     frag = chequeo_ia.fragmentos_privados()
     assert PRIVADO in frag and "corta" not in frag             # las líneas muy cortas no se tapan (darían falsos positivos)
 
+
+
+# ---------- Aviso si la lista de la app llega vacía ----------
+
+def correr_script(monkeypatch, tmp_path, lista_app):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("script_chequeo", os.path.join(RAIZ, "scripts", "chequeo_ia.py"))
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    resumen = tmp_path / "resumen.md"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(resumen))
+    valores = {"MODELOS_IA": "groq/x", "MODELOS_IA_APP": lista_app, "GEMINI_MODEL": ""}
+    monkeypatch.setattr(script, "get_setting", lambda clave: valores.get(clave, ""))
+    monkeypatch.setattr(script, "fragmentos_privados", lambda: [])
+    monkeypatch.setattr(script, "chequear_modelo",
+                        lambda m, modo, *a, **k: Resultado(m.etiqueta, modo, aciertos=len(FRASES)))
+    codigo = script.main([])
+    return codigo, resumen.read_text(encoding="utf-8")
+
+
+def test_lista_de_la_app_vacia_avisa_en_el_resumen(monkeypatch, tmp_path, capsys):
+    codigo, resumen = correr_script(monkeypatch, tmp_path, "")
+    assert codigo == 0                                         # avisa, no pone el job en rojo
+    assert "La lista de la app llegó vacía" in resumen and resumen.index("vacía") < resumen.index("| Modo")
+    assert "::warning::La lista de la app llegó vacía" in capsys.readouterr().out
+
+
+def test_lista_de_la_app_cargada_no_avisa_y_suma_filas_app(monkeypatch, tmp_path):
+    codigo, resumen = correr_script(monkeypatch, tmp_path, "gemini/y")
+    assert codigo == 0 and "vacía" not in resumen
+    assert "| app | `gemini/y` |" in resumen and "| bot | `groq/x` |" in resumen

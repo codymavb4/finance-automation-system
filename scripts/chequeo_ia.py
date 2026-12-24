@@ -23,6 +23,9 @@ from src.services.secrets_helper import get_setting  # noqa: E402
 from src.settings import Settings  # noqa: E402
 
 LISTAS = {"bot": "MODELOS_IA", "app": "MODELOS_IA_APP"}
+AVISO_SIN_LISTA_APP = ("La lista de la app llegó vacía: MODELOS_IA_APP no está en Settings > Secrets and "
+                       "variables > Actions > Variables > Repository variables (o tiene otro nombre). "
+                       "No se chequeó el modo app.")
 
 
 def main(argv=None) -> int:
@@ -53,10 +56,14 @@ def main(argv=None) -> int:
         return r
 
     resultados = []
+    avisos = []                          # van arriba de la tabla del resumen
     for modo in ([opciones.modo] if opciones.modo else ["bot", "app"]):
         texto = get_setting(LISTAS[modo])
         if modo == "app" and not texto and not opciones.modo:
             print(">>> Sin MODELOS_IA_APP: no se chequea la lista de la app.")
+            avisos.append(AVISO_SIN_LISTA_APP)
+            if os.getenv("GITHUB_ACTIONS"):
+                print(f"::warning::{AVISO_SIN_LISTA_APP}")
             continue
         modelos = leer_lista(texto, get_setting("GEMINI_MODEL"))
         print(f">>> Lista {modo}: {', '.join(m.etiqueta for m in modelos)}")
@@ -73,7 +80,7 @@ def main(argv=None) -> int:
                 print(f"::warning::{r.modelo} ({r.modo}) no aprobó el chequeo"
                       f"{' (tampoco en el reintento)' if r.reintentado else ''}: {r.error or f'{r.aciertos}/{r.total}'}")
 
-    resumen = resumen_markdown(resultados)
+    resumen = "\n\n".join([*(f"> ⚠️ {a}" for a in avisos), resumen_markdown(resultados)])
     print("\n" + resumen)
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
