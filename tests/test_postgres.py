@@ -393,7 +393,7 @@ def test_devolver_y_descartar_pendiente(repo):
         r = cur.fetchone()
     assert (r["estado"], r["intentos"], r["tomada_en"], r["despues"]) == ("pendiente", 1, None, True)
     assert r["ultimo_error"] == "ningún modelo respondió: groq/x HTTP 429"
-    assert repo.tomar_pendientes(1, usuario_id=a.id) == []                   # todavía no es su turno
+    assert repo.tomar_pendientes(1, usuario_id=a.id, modo="app") == []       # la app: todavía no es su turno
     otro = _usuario_pendientes(repo, "prueba-pend-otro@test.com")
     assert not repo.descartar_pendiente(otro, pid)                          # solo el dueño
     assert repo.descartar_pendiente(a, pid)
@@ -407,3 +407,106 @@ def test_pendiente_de_usuario_pausado_no_se_toma(repo):
     repo.crear_pendiente(a, "x 100", TZ.localize(datetime(2026, 12, 24, 20, 0)), str(uuid.uuid4()))
     repo.actualizar_cliente(a.id, "Pend", "pausado")
     assert repo.tomar_pendientes(5, usuario_id=a.id) == []
+
+
+# ---------- Cargas pendientes, parte 4b ----------
+def _crear(repo, usuario, texto="x 100", **k):
+    import uuid
+    return repo.crear_pendiente(usuario, texto, TZ.localize(datetime(2026, 12, 24, 20, 0)), str(uuid.uuid4()), **k)
+
+
+@db
+def test_4b_la_app_espera_su_turno_y_el_bot_no(repo):
+    a = _usuario_pendientes(repo)
+    pid = _crear(repo, a, primer_intento_en_min=5)
+    assert repo.tomar_pendientes(3, usuario_id=a.id, modo="app") == []        # todavía no pasaron 5 min
+    tomada, = repo.tomar_pendientes(3, usuario_id=a.id, modo="bot")           # el bot no mira el turno
+    assert tomada.id == pid and tomada.noches == 0 and tomada.motivo is None
+    assert repo.devolver_pendiente(tomada, "ningún modelo respondió: groq/x HTTP 429", 0, noche=True) == "pendiente"
+    assert repo.tomar_pendientes(3, usuario_id=a.id, modo="bot", excluir=[pid]) == []   # una vez por noche
+    otra, = repo.tomar_pendientes(3, usuario_id=a.id, modo="app")                      # turno 0: ya es su hora
+    assert (otra.intentos, otra.noches, otra.motivo) == (1, 1, "ningún modelo respondió: groq/x HTTP 429")
+
+
+@db
+def test_4b_la_app_no_pasa_de_3_intentos(repo):
+    a = _usuario_pendientes(repo)
+    pid = _crear(repo, a)
+    for _ in range(3):
+        p, = repo.tomar_pendientes(1, usuario_id=a.id, modo="app")
+        repo.devolver_pendiente(p, "demora", 0)                                # intento de la app, sin noche
+    assert repo.tomar_pendientes(1, usuario_id=a.id, modo="app") == []         # 3 de la app: le toca al bot
+    assert [p.id for p in repo.tomar_pendientes(1, usuario_id=a.id, modo="bot")] == [pid]
+
+
+@db
+def test_4b_tres_noches_pasa_a_fallida_y_reintentar_la_vuelve_a_cero(repo):
+    a = _usuario_pendientes(repo)
+    pid = _crear(repo, a)
+    estados = []
+    for _ in range(3):
+        p, = repo.tomar_pendientes(1, usuario_id=a.id, modo="bot")
+        estados.append(repo.devolver_pendiente(p, "demora", 5, noche=True, noches_para_fallida=3))
+    assert estados == ["pendiente", "pendiente", "fallida"]
+    assert repo.tomar_pendientes(1, usuario_id=a.id, modo="bot") == []         # una fallida no se toma sola
+    fallida, = repo.pendientes_del_usuario(a)
+    assert (fallida.estado, fallida.noches, fallida.intentos) == ("fallida", 3, 3)
+    assert repo.reintentar_fallida(a, pid) and not repo.reintentar_fallida(a, pid)
+    p, = repo.tomar_pendientes(1, usuario_id=a.id, modo="app", ids=[pid])
+    assert (p.intentos, p.noches, p.motivo) == (0, 0, None)
+
+
+@db
+def test_4b_contenido_pasa_a_fallida_enseguida_y_se_puede_descartar(repo):
+    a = _usuario_pendientes(repo)
+    pid = _crear(repo, a)
+    p, = repo.tomar_pendientes(1, usuario_id=a.id, modo="app")
+    repo.marcar_fallida(p, "falta el monto")
+    with pytest.raises(PendienteYaTomada):
+        repo.marcar_fallida(p, "falta el monto")                               # ya no está en proceso
+    f, = repo.pendientes_del_usuario(a)
+    assert (f.estado, f.motivo, f.noches) == ("fallida", "falta el monto", 0)
+    assert repo.descartar_pendiente(a, pid) and repo.pendientes_del_usuario(a) == []
+
+
+@db
+def test_4b_limite_de_abiertas_por_usuario(repo):
+    import uuid
+    from src.data.base import LimitePendientes
+    a = _usuario_pendientes(repo)
+    cuando = TZ.localize(datetime(2026, 12, 24, 20, 0))
+    clave = str(uuid.uuid4())
+    p1 = repo.crear_pendiente(a, "uno 1", cuando, clave, max_abiertas=2)
+    p2 = _crear(repo, a, "dos 2", max_abiertas=2)
+    with pytest.raises(LimitePendientes):
+        _crear(repo, a, "tres 3", max_abiertas=2)
+    assert repo.crear_pendiente(a, "uno 1", cuando, clave, max_abiertas=2) == p1   # el mismo envío no cuenta
+    t, = repo.tomar_pendientes(1, usuario_id=a.id, ids=[p2])
+    repo.marcar_fallida(t, "falta el monto")
+    with pytest.raises(LimitePendientes):                                       # una fallida sigue ocupando lugar
+        _crear(repo, a, "tres 3", max_abiertas=2)
+    repo.descartar_pendiente(a, p2)
+    assert _crear(repo, a, "tres 3", max_abiertas=2)                           # descartada: deja lugar
+
+
+@db
+def test_4b_conteo_y_limpieza(repo):
+    a = _usuario_pendientes(repo)
+    antes = repo.contar_pendientes()
+    vieja = _crear(repo, a, "procesada 1")
+    p, = repo.tomar_pendientes(1, usuario_id=a.id, ids=[vieja])
+    repo.completar_pendiente(p, [FILA_GASTO], None)
+    descartada = _crear(repo, a, "descartada 2")
+    repo.descartar_pendiente(a, descartada)
+    abierta = _crear(repo, a, "abierta 3")
+    despues = repo.contar_pendientes()
+    assert despues.get("procesada", 0) == antes.get("procesada", 0) + 1
+    assert despues.get("pendiente", 0) == antes.get("pendiente", 0) + 1 and despues["procesadas_7d"] >= 1
+    repo.limpiar_pendientes(30)                                                 # son de hoy: no se borran
+    with repo._tx() as cur:
+        cur.execute("select id from cargas_pendientes where id = any(%s) order by id", ([vieja, descartada, abierta],))
+        assert [r["id"] for r in cur.fetchall()] == [vieja, descartada, abierta]
+    repo.limpiar_pendientes(-1)                                                 # "más viejas que mañana": todas
+    with repo._tx() as cur:
+        cur.execute("select id from cargas_pendientes where id = any(%s)", ([vieja, descartada, abierta],))
+        assert [r["id"] for r in cur.fetchall()] == [abierta]                   # la abierta nunca se borra

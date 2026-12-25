@@ -62,8 +62,18 @@ class ErrorProcesamiento(Exception):
 
 class ServicioNoDisponible(ErrorProcesamiento):
     """No respondió ningún modelo de IA o no hay cotización: el texto está bien, conviene reintentar
-    más tarde (la app lo deja como carga pendiente). Si la IA respondió pero no entendió, es
-    ErrorProcesamiento a secas: reintentar daría lo mismo."""
+    más tarde (la app lo deja como carga pendiente)."""
+
+
+class RespuestaInvalida(ServicioNoDisponible):
+    """La IA respondió, pero con un formato que no sirve (JSON con otra forma, ids que no existen, le faltan
+    movimientos, campos inválidos). Es una falla del modelo, no del texto: se reintenta como si no hubiera
+    respondido. El bot no corta por esto (otra carga puede andar)."""
+
+
+class ContenidoInvalido(ErrorProcesamiento):
+    """La IA respondió bien y el problema es el texto: falta el monto o no hay ningún movimiento.
+    Reintentar no lo arregla: en la app vuelve a la caja; una pendiente pasa a fallida enseguida."""
 
 
 class SinCotizacion(ValueError):
@@ -72,6 +82,8 @@ class SinCotizacion(ValueError):
 
 MENSAJE_SIN_MONTO = ("Falta el monto en uno de los movimientos (la IA no encontró ninguno). "
                      "Escribilo con el monto, por ejemplo «súper 15000».")
+MENSAJE_SIN_MOVIMIENTOS = ("La IA no encontró ningún movimiento en el texto. "
+                           "Escribilo con qué fue y el monto, por ejemplo «súper 15000».")
 
 
 def monto_valido(valor: Any) -> bool:
@@ -213,19 +225,21 @@ class TransactionProcessor:
                     ai_results = self.llm_parser.parse_batch(envio)
                 except Exception as e:
                     raise ServicioNoDisponible(f"Error de la IA: {e}") from e
+                if ai_results is None or not all(isinstance(r, dict) for r in ai_results):
+                    raise RespuestaInvalida("La IA respondió con otro formato: no se guarda nada.")
                 if not ai_results:
-                    raise ServicioNoDisponible("La IA no devolvió resultados (¿caída o límite de uso?).")
+                    raise ContenidoInvalido(MENSAJE_SIN_MOVIMIENTOS)
 
                 ids = self._ids_devueltos(ai_results, len(envio))
                 faltan = [i for i in range(len(envio)) if i not in ids]
                 if faltan:
-                    raise ErrorProcesamiento(
+                    raise RespuestaInvalida(
                         f"La IA no devolvió {len(faltan)} de {len(envio)} movimiento(s): no se guarda nada."
                     )
                 for idx, res in enumerate(ai_results):
                     j = self._resolve_id(res, idx, len(ai_results) == len(envio))
                     if not 0 <= j < len(envio):
-                        raise ErrorProcesamiento(f"La IA devolvió un id que no existe ({j}): no se guarda nada.")
+                        raise RespuestaInvalida(f"La IA devolvió un id que no existe ({j}): no se guarda nada.")
                     por_item.setdefault(a_la_ia[j]["id"], []).append(res)
 
             for item_id in sorted(por_item):     # en el orden en que los escribió el usuario
@@ -239,11 +253,11 @@ class TransactionProcessor:
                     except SinCotizacion as e:
                         raise ServicioNoDisponible(f"Sin cotización ({e}): no se guarda nada.") from e
                     except Exception as e:
-                        raise ErrorProcesamiento(f"Resultado de la IA inválido ({e}): no se guarda nada.") from e
+                        raise RespuestaInvalida(f"Resultado de la IA inválido ({e}): no se guarda nada.") from e
                     # "asdf" -> la IA devolvió monto 0 y se guardaba "$ 0". Sin monto no se guarda nada
                     # (app, bot o pendiente): el texto vuelve a la caja o queda en el borrador.
                     if not monto_valido(fila[4]):
-                        raise ErrorProcesamiento(MENSAJE_SIN_MONTO)
+                        raise ContenidoInvalido(MENSAJE_SIN_MONTO)
                     clean_rows.append(fila)
                 if diccionario is not None and item_id not in locales and len(por_item[item_id]) == 1:
                     diccionario.observar(item_id, por_item[item_id][0])
@@ -291,7 +305,7 @@ class TransactionProcessor:
         except (TypeError, ValueError):
             if same_length:
                 return idx
-            raise ErrorProcesamiento("La IA devolvió un movimiento sin id: no se sabe de qué texto salió.")
+            raise RespuestaInvalida("La IA devolvió un movimiento sin id: no se sabe de qué texto salió.")
 
     def _build_row(self, res: Dict[str, Any], mov_dt: datetime, now: datetime,
                    hora_carga: Optional[datetime] = None, texto: str = "") -> List[Any]:

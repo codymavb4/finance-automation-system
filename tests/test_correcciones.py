@@ -40,7 +40,7 @@ def test_sin_api_key_no_procesa():
 
 def test_ia_sin_respuesta_no_guarda_nada():
     p = make_processor([], NOW)
-    with pytest.raises(ErrorProcesamiento, match="no devolvió resultados"):
+    with pytest.raises(ErrorProcesamiento, match="ningún movimiento"):   # respuesta válida vacía: contenido
         p.process_batch([["súper 15 lucas"]])
 
 

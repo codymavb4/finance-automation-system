@@ -57,6 +57,8 @@ def cargar_texto(repo: RepositorioDatos, cliente: Cliente, texto: str, processor
                  clave_envio: Optional[str] = None) -> ResultadoCarga:
     """Procesa el texto con la IA (y el diccionario de jerga) y guarda movimientos y meta con origen 'app'.
     clave_envio: una por envío del formulario. Con ella, si la IA o la cotización no están, queda pendiente."""
+    from src.data.base import LimitePendientes
+    from src.logic.pendientes import ESPERAS_APP_MIN, MAX_ABIERTAS, MENSAJE_LIMITE
     from src.logic.processor import ServicioNoDisponible
     ahora = ahora or processor._now()
     try:
@@ -65,7 +67,10 @@ def cargar_texto(repo: RepositorioDatos, cliente: Cliente, texto: str, processor
         if not clave_envio or not repo.soporta_pendientes:
             raise
         try:
-            pendiente_id = repo.crear_pendiente(cliente, texto, ahora, clave_envio, origen="app")
+            pendiente_id = repo.crear_pendiente(cliente, texto, ahora, clave_envio, origen="app",
+                                                primer_intento_en_min=ESPERAS_APP_MIN[0], max_abiertas=MAX_ABIERTAS)
+        except LimitePendientes as e2:
+            raise LimitePendientes(MENSAJE_LIMITE) from e2
         except Exception as e2:
             raise RuntimeError(f"{e} Y no se pudo guardar la carga para más tarde ({type(e2).__name__}).") from e2
         return ResultadoCarga(pendiente_id=pendiente_id, cargado_en=ahora)

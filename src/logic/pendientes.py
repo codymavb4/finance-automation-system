@@ -11,6 +11,14 @@ el bot nocturno las toma de a una, de la más vieja a la más nueva, venga de do
 - El log nunca muestra el texto de la carga ni montos: solo id, cantidades y el motivo
   armado con un vocabulario fijo (motivo_seguro). Lo que imprime el processor mientras tanto
   también pasa por un filtro que tapa el texto.
+
+Parte 4b, reintentos:
+- La app reintenta a los 5 min, 30 min y 2 h (ESPERAS_APP_MIN), como mucho 3 por apertura.
+- El bot prueba todas una vez por noche; a las 3 noches (NOCHES_PARA_FALLIDA) pasa a 'fallida'.
+- Motivo de contenido (ContenidoInvalido: falta el monto, no hay movimientos): 'fallida' enseguida.
+- Falla del modelo (RespuestaInvalida: formato inválido) o IA caída: se reintenta normalmente.
+- Como mucho MAX_ABIERTAS cargas abiertas por usuario; las procesadas y descartadas se borran
+  a los DIAS_LIMPIEZA días.
 """
 import contextlib
 import io
@@ -21,6 +29,13 @@ from typing import Callable, List, Optional
 from src.data.base import CargaPendiente, PendienteYaTomada, RepositorioDatos, meta_desde_lista
 
 TAPADO = "[texto de la carga]"
+ESPERAS_APP_MIN = (5, 30, 120)   # espera antes del 1.º, 2.º y 3.º intento desde la app
+MAX_POR_APERTURA = 3             # pendientes que la app procesa al abrirse (una vez por sesión)
+NOCHES_PARA_FALLIDA = 3
+MAX_ABIERTAS = 20                # pendientes + en proceso + fallidas por usuario
+DIAS_LIMPIEZA = 30
+MENSAJE_LIMITE = (f"La IA no está disponible y ya tenés {MAX_ABIERTAS} cargas sin procesar, así que esta no se "
+                  "guardó. Descartá alguna de la lista o probá de nuevo más tarde.")
 _TZ = "America/Argentina/Buenos_Aires"
 _PROVEEDORES = r"(?:gemini|groq|cerebras|openrouter)"
 
@@ -51,11 +66,24 @@ def mensaje_procesada(p: CargaPendiente) -> str:
     return f"✅ Se procesó tu carga pendiente del {hora_corta(p.cargado_en)}: {detalle}."
 
 
+def mensaje_fallida(p: CargaPendiente) -> str:
+    """Por qué no se pudo procesar, para el recuadro (el motivo es de vocabulario fijo)."""
+    if p.motivo in ("falta el monto", "no se encontró ningún movimiento"):
+        return f"No se pudo procesar: {p.motivo}. Descartala y cargala de nuevo corregida."
+    return f"No se pudo procesar después de {NOCHES_PARA_FALLIDA} noches ({p.motivo or 'sin motivo'})."
+
+
+def espera_app(p: CargaPendiente) -> int:
+    """Minutos hasta el próximo intento desde la app, después del intento que se está haciendo."""
+    hechos = p.intentos - p.noches + 1
+    return ESPERAS_APP_MIN[min(hechos, len(ESPERAS_APP_MIN) - 1)]
+
+
 def pendiente_igual(texto: str, pendientes: List[CargaPendiente]) -> Optional[CargaPendiente]:
-    """Una pendiente (o en proceso) del usuario con el mismo texto: hay que preguntarle si es otra."""
+    """Una carga abierta (pendiente, en proceso o fallida) con el mismo texto: hay que preguntar si es otra."""
     clave = normalizar(texto)
     for p in pendientes:
-        if p.estado in ("pendiente", "procesando") and normalizar(p.texto) == clave:
+        if p.estado in ("pendiente", "procesando", "fallida") and normalizar(p.texto) == clave:
             return p
     return None
 
@@ -78,8 +106,10 @@ def _causa(segmento: str) -> str:
 def motivo_seguro(error: BaseException) -> str:
     """Por qué no se procesó, con palabras fijas y nombres de modelos: nunca el texto ni montos
     (un proveedor podría devolver parte del pedido en su mensaje de error)."""
-    from src.logic.processor import ErrorProcesamiento
+    from src.logic.processor import ErrorProcesamiento, RespuestaInvalida
     texto = str(error)
+    if isinstance(error, RespuestaInvalida):
+        return "respuesta inválida de la IA"
     if "con clave configurada" in texto:
         return "sin claves de IA configuradas"
     if "Sin cotización" in texto:
@@ -88,6 +118,8 @@ def motivo_seguro(error: BaseException) -> str:
         return "la IA no devolvió resultados"
     if "Falta el monto" in texto:
         return "falta el monto"
+    if "ningún movimiento" in texto:
+        return "no se encontró ningún movimiento"
     causas = {}
     for etiqueta, segmento in re.findall(rf"\b({_PROVEEDORES}/[\w.:/-]+)(?: \(intento \d\))?: ([^|]*)", texto):
         causas[etiqueta] = _causa(segmento)       # si hubo dos intentos, queda el último
@@ -125,26 +157,39 @@ def procesar_pendiente(repo: RepositorioDatos, pendiente: CargaPendiente, proces
 class ResumenPendientes:
     procesadas: int = 0
     siguen: int = 0      # se devolvieron a 'pendiente' para otro intento
+    fallidas: int = 0    # pasaron a 'fallida' (contenido, o la 3.ª noche)
     errores: int = 0     # error inesperado (base, código): el job tiene que avisar
     cortado: bool = False  # se dejó de procesar porque la IA o la cotización no están
 
 
 def procesar_pendientes(repo: RepositorioDatos, processor, limite: int, usuario_id: Optional[int] = None,
-                        modo_diccionario: Optional[str] = None, reintentar_en_min: int = 60,
+                        modo: str = "bot", ids: Optional[List[int]] = None,
+                        modo_diccionario: Optional[str] = None,
                         log: Callable[[str], None] = print) -> ResumenPendientes:
-    """Toma de a una (las más viejas primero) hasta `limite`. Si la IA o la cotización no están,
-    devuelve esa y corta: las demás fallarían igual y cada intento puede tardar minutos."""
-    from src.logic.processor import ErrorProcesamiento, ServicioNoDisponible
+    """Toma de a una (las más viejas primero) hasta `limite`.
+    modo 'bot': todas, una vez por noche (cuenta la noche). modo 'app': solo las de su turno.
+    Si la IA o la cotización no están, devuelve esa y corta: las demás fallarían igual y cada intento
+    puede tardar minutos (y no les cuenta la noche: no es culpa de la carga)."""
+    from src.logic.processor import ContenidoInvalido, ErrorProcesamiento, RespuestaInvalida, ServicioNoDisponible
+    noche = modo == "bot"
     res = ResumenPendientes()
-    vistas = set()
-    while res.procesadas + res.siguen + res.errores < limite:
-        tomadas = repo.tomar_pendientes(1, usuario_id)
+    vistas: set = set()
+
+    def devolver(p: CargaPendiente, motivo: str) -> None:
+        espera = ESPERAS_APP_MIN[0] if noche else espera_app(p)
+        estado = repo.devolver_pendiente(p, motivo, espera, noche=noche, noches_para_fallida=NOCHES_PARA_FALLIDA)
+        if estado == "fallida":
+            res.fallidas += 1
+            log(f"[WARN] Carga pendiente #{p.id}: pasó a fallida después de {NOCHES_PARA_FALLIDA} noches ({motivo}).")
+        else:
+            res.siguen += 1
+            log(f"[WARN] Carga pendiente #{p.id}: sigue pendiente ({motivo}).")
+
+    while res.procesadas + res.siguen + res.fallidas + res.errores < limite:
+        tomadas = repo.tomar_pendientes(1, usuario_id, modo=modo, excluir=sorted(vistas), ids=ids)
         if not tomadas:
             break
         p = tomadas[0]
-        if p.id in vistas:   # no debería pasar (reintentar_en_min la deja para más tarde): por las dudas
-            repo.devolver_pendiente(p, "ya se intentó en esta corrida", max(1, reintentar_en_min))
-            break
         vistas.add(p.id)
         salida = io.StringIO()
         try:
@@ -152,23 +197,25 @@ def procesar_pendientes(repo: RepositorioDatos, processor, limite: int, usuario_
                 n = procesar_pendiente(repo, p, processor, modo_diccionario)
         except PendienteYaTomada:
             log(f"[INFO] Carga pendiente #{p.id}: la tomó otro proceso, no se guarda nada.")
-        except ServicioNoDisponible as e:
+        except ContenidoInvalido as e:          # reintentar no lo arregla
             motivo = motivo_seguro(e)
-            repo.devolver_pendiente(p, motivo, reintentar_en_min)
-            res.siguen += 1
+            repo.marcar_fallida(p, motivo)
+            res.fallidas += 1
+            log(f"[WARN] Carga pendiente #{p.id}: pasó a fallida ({motivo}).")
+        except RespuestaInvalida as e:          # falla del modelo con esta carga: se reintenta, sin cortar
+            devolver(p, motivo_seguro(e))
+        except ServicioNoDisponible as e:       # la IA o la cotización no están: se corta
+            devolver(p, motivo_seguro(e))
             res.cortado = True
-            log(f"[WARN] Carga pendiente #{p.id}: sigue pendiente ({motivo}). Se corta hasta el próximo intento.")
+            log("[WARN] Cargas pendientes: se corta hasta el próximo intento (la IA o la cotización no están).")
             break
-        except ErrorProcesamiento as e:
-            motivo = motivo_seguro(e)
-            repo.devolver_pendiente(p, motivo, reintentar_en_min)
-            res.siguen += 1
-            log(f"[WARN] Carga pendiente #{p.id}: sigue pendiente ({motivo}).")
+        except ErrorProcesamiento as e:         # por las dudas: como falla del modelo
+            devolver(p, motivo_seguro(e))
         except Exception as e:
             res.errores += 1
             log(f"[ERROR] Carga pendiente #{p.id}: {type(e).__name__}.")
             try:
-                repo.devolver_pendiente(p, type(e).__name__, reintentar_en_min)
+                repo.devolver_pendiente(p, type(e).__name__, ESPERAS_APP_MIN[0])
             except Exception:
                 pass   # si no se puede devolver, a los 15 minutos se considera trabada y se vuelve a tomar
         else:
