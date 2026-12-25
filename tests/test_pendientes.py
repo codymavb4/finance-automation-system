@@ -332,3 +332,61 @@ def test_la_base_tampoco_guarda_un_movimiento_sin_monto(monto):
     with pytest.raises(ValueError, match="sin monto"):
         RepositorioPostgres._insertar_movimientos(Cursor(), 5, [fila], "app")
     assert not Cursor.llamado
+
+
+# ---------- main.py --solo-pendientes ----------
+class RepoBot:
+    soporta_pendientes = True
+
+    def clientes_activos(self):
+        pytest.fail("con --solo-pendientes no se lee la lista de clientes con hoja")
+
+
+def bot(monkeypatch, repo, errores_pendientes=0):
+    import main
+    llamadas = []
+    monkeypatch.setattr(main, "obtener_repositorio", lambda: repo)
+    monkeypatch.setattr(main, "FinanceApp", lambda *a, **k: pytest.fail("no se tocan hojas ni borradores"))
+    monkeypatch.setattr(main, "procesar_cargas_pendientes", lambda r: llamadas.append(r) or errores_pendientes)
+    return main, llamadas
+
+
+def test_solo_pendientes_no_toca_hojas_ni_borradores(monkeypatch):
+    repo = RepoBot()
+    main, llamadas = bot(monkeypatch, repo)
+    assert main.run_automation(["--solo-pendientes"]) == 0
+    assert llamadas == [repo]
+
+
+def test_solo_pendientes_con_error_sale_con_error(monkeypatch):
+    main, _ = bot(monkeypatch, RepoBot(), errores_pendientes=1)
+    assert main.run_automation(["--solo-pendientes"]) == 1
+
+
+def test_solo_pendientes_sin_base_avisa_y_sale_con_error(monkeypatch, capsys):
+    repo = RepoBot()
+    repo.soporta_pendientes = False
+    main, llamadas = bot(monkeypatch, repo)
+    assert main.run_automation(["--solo-pendientes"]) == 1 and llamadas == []
+    assert "DATA_BACKEND=postgres" in capsys.readouterr().out
+
+
+def test_sin_opcion_procesa_hojas_y_despues_pendientes(monkeypatch):
+    import main
+    orden = []
+
+    class Repo(RepoBot):
+        def clientes_activos(self):
+            return [Cliente(email="h@x.com", sheet_id="HOJA1")]
+
+    class App:
+        def __init__(self, *a, **k):
+            pass
+
+        def run(self):
+            orden.append("hoja")
+    monkeypatch.setattr(main, "obtener_repositorio", lambda: Repo())
+    monkeypatch.setattr(main, "FinanceApp", App)
+    monkeypatch.setattr(main, "Settings", lambda: type("S", (), {})())
+    monkeypatch.setattr(main, "procesar_cargas_pendientes", lambda r: orden.append("pendientes") or 0)
+    assert main.run_automation([]) == 0 and orden == ["hoja", "pendientes"]

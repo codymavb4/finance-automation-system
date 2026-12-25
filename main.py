@@ -8,7 +8,11 @@ hasta que deje de existir (Paso 5). Los clientes sin hoja cargan desde la app we
 
 Después procesa las cargas pendientes (las que no se pudieron procesar en el momento porque la
 IA o la cotización no estaban), vengan de donde vengan, con su hora original.
+
+    python main.py                    # borradores de las hojas y después las cargas pendientes
+    python main.py --solo-pendientes  # solo cargas_pendientes: no toca hojas de Google ni borradores
 """
+import argparse
 import sys
 import time
 
@@ -56,11 +60,28 @@ def hojas_a_procesar(clientes):
         yield cliente
 
 
-def run_automation() -> int:
+def solo_pendientes(repo) -> int:
+    """Solo la tabla cargas_pendientes: ni la lista de clientes con hoja ni Google."""
+    if not getattr(repo, "soporta_pendientes", False):
+        print("[ERROR] --solo-pendientes necesita DATA_BACKEND=postgres (las pendientes viven en Supabase).")
+        return 1
+    errores = procesar_cargas_pendientes(repo)
+    print(f"\n>>> Proceso finalizado (solo cargas pendientes). Con error: {errores}")
+    return 1 if errores else 0
+
+
+def run_automation(argv=None) -> int:
+    p = argparse.ArgumentParser(description="Bot nocturno de EconoTotal.")
+    p.add_argument("--solo-pendientes", action="store_true",
+                   help="procesar solo las cargas pendientes, sin tocar las hojas de Google ni los borradores")
+    opciones = p.parse_args(argv)
+
     print(">>> Iniciando Protocolo de Automatización...")
     print(f">>> {describe_sources()}")  # muestra el ORIGEN del prompt, nunca su contenido
 
     repo = obtener_repositorio()
+    if opciones.solo_pendientes:
+        return solo_pendientes(repo)
     clientes = list(hojas_a_procesar(repo.clientes_activos()))
     print(f">>> Clientes activos a procesar: {len(clientes)}")
 
