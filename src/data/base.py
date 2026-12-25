@@ -15,6 +15,7 @@ exista la carga en el momento (Paso 5).
 """
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
@@ -104,8 +105,31 @@ def meta_como_filas(meta: Optional[Meta]) -> List[List[str]]:
     return filas
 
 
+@dataclass(frozen=True)
+class CargaPendiente:
+    """Una carga que no se pudo procesar en el momento (tabla cargas_pendientes).
+    `tomada_en` es la marca de quien la está procesando: sin ella no se puede completar ni devolver."""
+    id: int
+    usuario_id: int
+    texto: str
+    cargado_en: datetime            # hora original: da la fecha y la cotización del movimiento
+    estado: str = "pendiente"       # pendiente | procesando | procesada | fallida | descartada
+    origen: str = "app"
+    intentos: int = 0
+    tomada_en: Optional[datetime] = None
+    movimientos: Optional[int] = None
+    cliente: Optional[Cliente] = None   # lo completa tomar_pendientes (el bot no tiene la sesión del usuario)
+
+
+class PendienteYaTomada(Exception):
+    """Otro proceso la tomó o la terminó mientras tanto: no se guarda nada."""
+
+
 class RepositorioDatos(ABC):
     """Lo que la app necesita de la capa de datos. Cada versión lo implementa igual."""
+
+    # Cargas pendientes (IA que se repara sola, parte 4): solo con la base de datos
+    soporta_pendientes = False
 
     # ---------- Clientes ----------
     @abstractmethod
@@ -201,3 +225,34 @@ class RepositorioDatos(ABC):
 
     def resolver_jerga(self, entrada_id: int, categoria: str, tipo: str) -> None:
         pass
+
+    # ---------- Cargas pendientes (IA que se repara sola, parte 4). Sin base (Sheets): no hay ----------
+    def crear_pendiente(self, cliente: Cliente, texto: str, cargado_en: datetime, clave_envio: str,
+                        origen: str = "app") -> int:
+        """Guarda el texto para procesarlo después. La misma clave_envio (doble clic, reintento) devuelve
+        la misma pendiente en vez de crear otra."""
+        raise NotImplementedError("Las cargas pendientes necesitan DATA_BACKEND=postgres.")
+
+    def pendientes_del_usuario(self, cliente: Cliente) -> List[CargaPendiente]:
+        """Las pendientes y en proceso del usuario, más las procesadas que todavía no se le avisaron."""
+        return []
+
+    def marcar_avisadas(self, cliente: Cliente, ids: List[int]) -> None:
+        pass
+
+    def descartar_pendiente(self, cliente: Cliente, pendiente_id: int) -> bool:
+        """True si estaba pendiente y se descartó (una en proceso no se puede descartar)."""
+        return False
+
+    def tomar_pendientes(self, limite: int, usuario_id: Optional[int] = None) -> List[CargaPendiente]:
+        """Marca como 'procesando' las más viejas cuyo turno llegó (y las trabadas) y las devuelve.
+        Dos procesos a la vez nunca toman la misma."""
+        return []
+
+    def completar_pendiente(self, pendiente: CargaPendiente, filas: List[List[Any]], meta: Optional[Meta]) -> None:
+        """En UNA transacción: guarda movimientos y meta y la marca procesada. PendienteYaTomada si ya no es suya."""
+        raise NotImplementedError("Las cargas pendientes necesitan DATA_BACKEND=postgres.")
+
+    def devolver_pendiente(self, pendiente: CargaPendiente, motivo: str, reintentar_en_min: int = 0) -> None:
+        """No se pudo procesar: vuelve a 'pendiente' con un intento más y el motivo (nunca el texto)."""
+        raise NotImplementedError("Las cargas pendientes necesitan DATA_BACKEND=postgres.")

@@ -5,6 +5,9 @@ Procesa el borrador de TODOS los clientes activos que tienen hoja. La lista de
 clientes y lo que se guarda (movimientos y metas) pasan por la capa de datos
 (DATA_BACKEND=postgres: Supabase). De Google solo se lee y limpia el borrador,
 hasta que deje de existir (Paso 5). Los clientes sin hoja cargan desde la app web.
+
+Después procesa las cargas pendientes (las que no se pudieron procesar en el momento porque la
+IA o la cotización no estaban), vengan de donde vengan, con su hora original.
 """
 import sys
 import time
@@ -15,6 +18,30 @@ from src.data import obtener_repositorio
 from src.logic.private_content import describe_sources
 
 PAUSA_ENTRE_CLIENTES = 10  # segundos, para no pasar los límites de la API de Google
+MAX_PENDIENTES_POR_NOCHE = 200
+REINTENTAR_PENDIENTE_EN_MIN = 60   # una que falla no se vuelve a tomar en la misma corrida
+
+
+def procesar_cargas_pendientes(repo) -> int:
+    """Devuelve la cantidad de errores inesperados (los que tienen que poner el job en rojo).
+    Que la IA siga sin responder no es un error del bot: la carga queda para el próximo intento."""
+    if not getattr(repo, "soporta_pendientes", False):
+        return 0
+    from src.logic.pendientes import procesar_pendientes
+    from src.logic.processor import TransactionProcessor
+    from src.services.secrets_helper import get_setting
+    print("\n>>> Cargas pendientes...")
+    try:
+        processor = TransactionProcessor(Settings(), medidor=repo.registrar_llamada_ia)
+        res = procesar_pendientes(repo, processor, MAX_PENDIENTES_POR_NOCHE,
+                                  modo_diccionario=get_setting("DICCIONARIO_MODO"),
+                                  reintentar_en_min=REINTENTAR_PENDIENTE_EN_MIN)
+    except Exception as e:
+        print(f"[ERROR] Cargas pendientes: {type(e).__name__}.")
+        return 1
+    print(f">>> Cargas pendientes: {res.procesadas} procesada(s) · {res.siguen} siguen pendientes"
+          f"{' (se cortó: la IA o la cotización no están)' if res.cortado else ''} · {res.errores} con error")
+    return res.errores
 
 
 def hojas_a_procesar(clientes):
@@ -54,9 +81,11 @@ def run_automation() -> int:
             errores += 1
             print(f"[ERROR] Error en {nombre}: {e}")
 
+    errores_pendientes = procesar_cargas_pendientes(repo)
+
     print(f"\n>>> Proceso finalizado. OK: {len(clientes) - errores} · Con error: {errores}")
     # Código de salida != 0 si algo falló: GitHub marca el job en rojo y te avisa por mail.
-    return 1 if errores else 0
+    return 1 if (errores or errores_pendientes) else 0
 
 
 if __name__ == "__main__":

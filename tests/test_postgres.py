@@ -17,7 +17,7 @@ import pytz
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from src.data.base import Cliente, Meta  # noqa: E402
+from src.data.base import Cliente, Meta, PendienteYaTomada  # noqa: E402
 from src.data.postgres import (  # noqa: E402
     RepositorioPostgres, _numero, fila_a_parametros, registro_a_movimiento,
 )
@@ -303,3 +303,107 @@ def test_clientes_del_panel(repo):
         repo.actualizar_cliente(c["id"], "", "activo")
     with pytest.raises(ValueError):
         repo.actualizar_cliente(c["id"], "X", "borrado")
+
+
+# ---------- Cargas pendientes (IA que se repara sola, parte 4a) ----------
+def _usuario_pendientes(repo, email="prueba-pend@test.com"):
+    repo.agregar_cliente(email, "Pend")
+    return repo.buscar_cliente_activo(email)
+
+
+@db
+def test_pendiente_misma_clave_no_duplica_y_mismo_texto_si_entra(repo):
+    import uuid
+    a = _usuario_pendientes(repo)
+    cuando = TZ.localize(datetime(2026, 12, 24, 21, 10))
+    clave = str(uuid.uuid4())
+    p1 = repo.crear_pendiente(a, "café 3000", cuando, clave)
+    assert repo.crear_pendiente(a, "café 3000", cuando, clave) == p1         # doble clic: la misma
+    p2 = repo.crear_pendiente(a, "café 3000", cuando, str(uuid.uuid4()))    # dos cafés: dos cargas
+    assert p2 != p1
+    lista = repo.pendientes_del_usuario(a)
+    assert [(x.id, x.estado, x.origen, x.texto) for x in lista] == [(p1, "pendiente", "app", "café 3000"),
+                                                                    (p2, "pendiente", "app", "café 3000")]
+    assert lista[0].cargado_en == cuando
+
+
+@db
+def test_pendiente_se_toma_una_sola_vez_y_la_trabada_se_retoma(repo):
+    import uuid
+    a = _usuario_pendientes(repo)
+    pid = repo.crear_pendiente(a, "birra 3500", TZ.localize(datetime(2026, 12, 24, 21, 0)), str(uuid.uuid4()))
+    tomadas = repo.tomar_pendientes(5, usuario_id=a.id)
+    assert [t.id for t in tomadas] == [pid] and tomadas[0].estado == "procesando"
+    assert tomadas[0].cliente.email == "prueba-pend@test.com" and tomadas[0].tomada_en is not None
+    assert repo.tomar_pendientes(5, usuario_id=a.id) == []                   # nadie más la toma
+    with repo._tx() as cur:                                                 # quien la tomó se colgó
+        cur.execute("update cargas_pendientes set tomada_en = now() - interval '20 minutes' where id = %s", (pid,))
+    retomada = repo.tomar_pendientes(5, usuario_id=a.id)
+    assert [t.id for t in retomada] == [pid]
+    with pytest.raises(PendienteYaTomada):                                  # el colgado ya no puede guardar
+        repo.completar_pendiente(tomadas[0], [FILA_GASTO], None)
+
+
+@db
+def test_completar_pendiente_guarda_todo_junto(repo):
+    import uuid
+    a = _usuario_pendientes(repo)
+    pid = repo.crear_pendiente(a, "súper 15 lucas", TZ.localize(datetime(2026, 12, 5, 14, 30)), str(uuid.uuid4()))
+    p, = repo.tomar_pendientes(1, usuario_id=a.id)
+    repo.completar_pendiente(p, [FILA_GASTO + ["2026-12-05 14:30:00", "súper 15 lucas"]], Meta("Viaje", 2000000))
+    with repo._tx() as cur:
+        cur.execute("select origen, texto_original from movimientos where usuario_id = %s", (a.id,))
+        assert [tuple(r.values()) for r in cur.fetchall()] == [("app", "súper 15 lucas")]
+        cur.execute("select estado, movimientos, procesada_en is not null as ok, avisada, actualizada_en > creada_en "
+                    "as tocada from cargas_pendientes where id = %s", (pid,))
+        r = cur.fetchone()
+    assert (r["estado"], r["movimientos"], r["ok"], r["avisada"]) == ("procesada", 1, True, False)
+    assert repo.leer_meta(a).nombre == "Viaje"
+    assert [(x.id, x.estado) for x in repo.pendientes_del_usuario(a)] == [(pid, "procesada")]  # falta avisar
+    repo.marcar_avisadas(a, [pid])
+    assert repo.pendientes_del_usuario(a) == []
+
+
+@db
+def test_completar_pendiente_si_falla_no_guarda_nada(repo):
+    import uuid
+    a = _usuario_pendientes(repo)
+    pid = repo.crear_pendiente(a, "x", TZ.localize(datetime(2026, 12, 5, 14, 30)), str(uuid.uuid4()))
+    p, = repo.tomar_pendientes(1, usuario_id=a.id)
+    with pytest.raises(ValueError):
+        repo.completar_pendiente(p, [FILA_GASTO, ["fecha mala"] + FILA_GASTO[1:]], None)   # la segunda fila rompe
+    with repo._tx() as cur:
+        cur.execute("select count(*) as n from movimientos where usuario_id = %s", (a.id,))
+        assert cur.fetchone()["n"] == 0
+        cur.execute("select estado from cargas_pendientes where id = %s", (pid,))
+        assert cur.fetchone()["estado"] == "procesando"                     # sigue siendo de quien la tomó
+
+
+@db
+def test_devolver_y_descartar_pendiente(repo):
+    import uuid
+    a = _usuario_pendientes(repo)
+    pid = repo.crear_pendiente(a, "luz 32 lucas", TZ.localize(datetime(2026, 12, 24, 20, 0)), str(uuid.uuid4()))
+    p, = repo.tomar_pendientes(1, usuario_id=a.id)
+    assert not repo.descartar_pendiente(a, pid)                             # en proceso: no se descarta
+    repo.devolver_pendiente(p, "ningún modelo respondió: groq/x HTTP 429", reintentar_en_min=60)
+    with repo._tx() as cur:
+        cur.execute("select estado, intentos, ultimo_error, tomada_en, proximo_intento > now() as despues "
+                    "from cargas_pendientes where id = %s", (pid,))
+        r = cur.fetchone()
+    assert (r["estado"], r["intentos"], r["tomada_en"], r["despues"]) == ("pendiente", 1, None, True)
+    assert r["ultimo_error"] == "ningún modelo respondió: groq/x HTTP 429"
+    assert repo.tomar_pendientes(1, usuario_id=a.id) == []                   # todavía no es su turno
+    otro = _usuario_pendientes(repo, "prueba-pend-otro@test.com")
+    assert not repo.descartar_pendiente(otro, pid)                          # solo el dueño
+    assert repo.descartar_pendiente(a, pid)
+    assert repo.pendientes_del_usuario(a) == []
+
+
+@db
+def test_pendiente_de_usuario_pausado_no_se_toma(repo):
+    import uuid
+    a = _usuario_pendientes(repo)
+    repo.crear_pendiente(a, "x 100", TZ.localize(datetime(2026, 12, 24, 20, 0)), str(uuid.uuid4()))
+    repo.actualizar_cliente(a.id, "Pend", "pausado")
+    assert repo.tomar_pendientes(5, usuario_id=a.id) == []

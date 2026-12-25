@@ -5,6 +5,10 @@ procesa al instante y se guarda en la capa de datos, sin pasar por la hoja de Go
 Usa el MISMO TransactionProcessor que el bot nocturno: cada línea del texto es
 un movimiento (o una meta, si empieza con "META"), con la hora de carga real.
 Si la IA no puede procesar todo, no se guarda nada (igual que el bot).
+
+Si no responde ningún modelo o no hay cotización (ServicioNoDisponible) y la base lo permite,
+el texto queda como carga pendiente con su hora original y se procesa después
+(src/logic/pendientes.py). Si la IA respondió pero no entendió, es un error: reintentar daría lo mismo.
 """
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -22,6 +26,8 @@ class ResultadoCarga:
     meta: Optional[Meta] = None
     metas_sin_monto: List[str] = field(default_factory=list)
     filas: List[List[Any]] = field(default_factory=list)  # lo guardado, en el orden de COLUMNAS_FILA
+    pendiente_id: Optional[int] = None   # no se procesó: quedó como carga pendiente
+    cargado_en: Optional[datetime] = None
 
 
 def lineas_a_filas(texto: str, ahora: datetime) -> List[List[str]]:
@@ -30,19 +36,39 @@ def lineas_a_filas(texto: str, ahora: datetime) -> List[List[str]]:
     return [[linea.strip(), marca] for linea in (texto or "").splitlines() if linea.strip()]
 
 
-def cargar_texto(repo: RepositorioDatos, cliente: Cliente, texto: str, processor,
-                 ahora: Optional[datetime] = None, modo_diccionario: Optional[str] = None) -> ResultadoCarga:
-    """Procesa el texto con la IA (y el diccionario de jerga) y guarda movimientos y meta con origen 'app'."""
+def interpretar_texto(repo: RepositorioDatos, cliente: Cliente, texto: str, processor, ahora: datetime,
+                      modo_diccionario: Optional[str] = None):
+    """Pasa el texto por el diccionario y la IA, SIN guardar. Devuelve (movimientos, metas, diccionario).
+    Quien guarda llama diccionario.confirmar() después."""
     from src.logic.jerga import crear_diccionario
-    filas = lineas_a_filas(texto, ahora or processor._now())
+    filas = lineas_a_filas(texto, ahora)
     if not filas:
         raise ValueError("No hay nada para cargar.")
-
     diccionario = crear_diccionario(repo, cliente, processor, modo_diccionario)
     if diccionario is not None:
         movimientos, metas = processor.process_batch(filas, diccionario=diccionario)
     else:
         movimientos, metas = processor.process_batch(filas)
+    return movimientos, metas, diccionario
+
+
+def cargar_texto(repo: RepositorioDatos, cliente: Cliente, texto: str, processor,
+                 ahora: Optional[datetime] = None, modo_diccionario: Optional[str] = None,
+                 clave_envio: Optional[str] = None) -> ResultadoCarga:
+    """Procesa el texto con la IA (y el diccionario de jerga) y guarda movimientos y meta con origen 'app'.
+    clave_envio: una por envío del formulario. Con ella, si la IA o la cotización no están, queda pendiente."""
+    from src.logic.processor import ServicioNoDisponible
+    ahora = ahora or processor._now()
+    try:
+        movimientos, metas, diccionario = interpretar_texto(repo, cliente, texto, processor, ahora, modo_diccionario)
+    except ServicioNoDisponible as e:
+        if not clave_envio or not repo.soporta_pendientes:
+            raise
+        try:
+            pendiente_id = repo.crear_pendiente(cliente, texto, ahora, clave_envio, origen="app")
+        except Exception as e2:
+            raise RuntimeError(f"{e} Y no se pudo guardar la carga para más tarde ({type(e2).__name__}).") from e2
+        return ResultadoCarga(pendiente_id=pendiente_id, cargado_en=ahora)
     resultado = ResultadoCarga(metas_sin_monto=list(getattr(processor, "metas_pendientes", [])))
 
     if movimientos:

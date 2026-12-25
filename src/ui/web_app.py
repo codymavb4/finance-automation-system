@@ -5,6 +5,7 @@ import sys
 import os
 import base64
 import time
+import uuid
 from datetime import datetime
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -18,6 +19,7 @@ from src.services.secrets_helper import is_admin, get_setting
 from src.data import obtener_repositorio
 from src.data.base import meta_como_filas
 from src.logic.carga import cargar_texto, mensaje_carga
+from src.logic.pendientes import hora_corta, mensaje_pendiente, mensaje_procesada, pendiente_igual
 from src.logic.formato import cantidad, dolares, escapar_markdown, pesos, plazo_meta, porcentaje
 from src.ui.cotizaciones import html_cotizaciones, tarjetas_cotizacion
 from src.ui.tabla_activos import linea_fuentes, tabla_activos
@@ -175,49 +177,77 @@ def get_processor():
     return TransactionProcessor(Settings(), rapido=True, medidor=get_repositorio().registrar_llamada_ia)
 
 
-def render_carga(cliente):
-    """
-    Carga en el momento: se procesa con la IA y se guarda ya, sin esperar al bot.
+def _pendientes(repo, cliente):
+    """Las cargas pendientes del usuario (y las procesadas sin avisar). Si la base no las tiene o falla, ninguna."""
+    if cliente is None or not getattr(repo, "soporta_pendientes", False):
+        return []
+    try:
+        return repo.pendientes_del_usuario(cliente)
+    except Exception as e:
+        print(f"[WARN] No se pudieron leer las cargas pendientes: {type(e).__name__}")
+        return []
 
-    Todo vive en una caja fija: el formulario y, debajo del botón, UN lugar para el aviso que
-    existe en cada corrida (vacío o no). Así ningún elemento cambia de posición entre corridas:
-    si cambiaba (antes el aviso verde iba arriba y desaparecía al guardar), mientras la IA
-    procesaba Streamlit mostraba en gris la caja de la corrida anterior y la página saltaba.
-    """
-    with st.container(key="carga"):
-        with st.form("carga_movimiento", clear_on_submit=True):
-            texto = st.text_area(
-                "✍️ Cargar movimiento",
-                placeholder="Ej: 15000 super coto\nCobré 800000 de sueldo\nMETA: Viaje, 2000000, 2027-06-30",
-                help="Un movimiento por línea. Para una meta, empezá la línea con META.",
-                height=90,
-            )
-            enviado = st.form_submit_button("Guardar", type="primary", width="stretch")
-        estado = st.empty()  # el único lugar del aviso: procesando, guardado o error
 
-    aviso = st.session_state.pop('aviso_carga', None)
-    aviso_meta = st.session_state.pop('aviso_meta', None)
-    if not (enviado and texto.strip()):
-        if aviso or aviso_meta:
-            with estado.container():
-                if aviso:
-                    st.success(aviso)
-                if aviso_meta:
-                    st.warning(aviso_meta)
+def render_pendientes(repo, cliente, pendientes):
+    """Recuadro de pendientes con Descartar, y el aviso verde (una vez) de las que ya se procesaron."""
+    procesadas = [p for p in pendientes if p.estado == "procesada"]
+    abiertas = [p for p in pendientes if p.estado in ("pendiente", "procesando")]
+    for p in procesadas:
+        st.success(mensaje_procesada(p))
+    if procesadas:
+        try:
+            repo.marcar_avisadas(cliente, [p.id for p in procesadas])
+        except Exception as e:
+            print(f"[WARN] No se pudieron marcar las cargas avisadas: {type(e).__name__}")
+        _load_data_cached.clear()  # que el dashboard ya las incluya
+    if not abiertas:
         return
+    with st.container(border=True, key="pendientes"):
+        st.markdown(f"**⏳ Pendientes ({len(abiertas)})**")
+        st.caption("Se procesan solas cuando vuelva la IA, con su fecha y hora. Todavía no están en los totales.")
+        for p in abiertas:
+            texto = escapar_markdown(" / ".join(l.strip() for l in p.texto.splitlines() if l.strip()))
+            col_texto, col_boton = st.columns([4, 1], vertical_alignment="center")
+            col_texto.markdown(f"{hora_corta(p.cargado_en)} · {texto}")
+            if p.estado == "procesando":
+                col_boton.caption("Procesando…")
+            elif col_boton.button("Descartar", key=f"descartar_{p.id}", width="stretch"):
+                try:
+                    ok = repo.descartar_pendiente(cliente, p.id)
+                except Exception as e:
+                    ok = False
+                    print(f"[WARN] No se pudo descartar la carga pendiente #{p.id}: {type(e).__name__}")
+                st.session_state['aviso_info_carga'] = ("🗑️ Carga pendiente descartada." if ok else
+                                                        "No se pudo descartar: puede que ya se esté procesando.")
+                st.rerun()
 
+
+def _enviar_carga(repo, cliente, texto, estado):
+    """Procesa el texto. Si la IA o la cotización no están, queda pendiente (aviso amarillo).
+    Si no se guardó nada, el texto vuelve a la caja para no tener que escribirlo de nuevo."""
+    # Una clave por envío: si esta corrida se corta y Streamlit la repite con el mismo texto,
+    # se reusa la clave y la base no crea otra pendiente igual.
+    envio = st.session_state.get('envio_carga')
+    if not (envio and envio["texto"] == texto and not envio["hecho"]):
+        envio = {"texto": texto, "clave": str(uuid.uuid4()), "hecho": False}
+        st.session_state['envio_carga'] = envio
     with estado.container():
         with st.spinner("Procesando con la IA..."):
             try:
-                res = cargar_texto(get_repositorio(), cliente, texto, get_processor(),
-                                  modo_diccionario=get_setting("DICCIONARIO_MODO"))
+                res = cargar_texto(repo, cliente, texto, get_processor(),
+                                   modo_diccionario=get_setting("DICCIONARIO_MODO"), clave_envio=envio["clave"])
             except Exception as e:
                 res, error = None, e
             else:
                 error = None
+    envio["hecho"] = True
     if error is not None:
-        estado.error(f"❌ No se guardó nada: {error}")
-        return
+        st.session_state['carga_restaurar'] = texto
+        st.session_state['aviso_error_carga'] = f"❌ No se guardó nada: {error}"
+        st.rerun()
+    if res.pendiente_id is not None:
+        st.session_state['aviso_pendiente_carga'] = mensaje_pendiente(res.cargado_en)
+        st.rerun()
     aviso = mensaje_carga(res)  # lo que entendió la IA: "Super Coto · Supermercado · −$ 15.000"
     aviso_meta = ("⚠️ No se entendió el monto de la meta. Probá así: META: Viaje, 2000000"
                   if res.metas_sin_monto else None)
@@ -229,6 +259,70 @@ def render_carga(cliente):
             st.session_state['aviso_meta'] = aviso_meta  # que no se pierda con el rerun
         _load_data_cached.clear()  # que el dashboard lo muestre ya, sin esperar los 5 minutos
         st.rerun()
+
+
+def render_carga(cliente):
+    """
+    Carga en el momento: se procesa con la IA y se guarda ya, sin esperar al bot.
+
+    Todo vive en una caja fija: el formulario y, debajo del botón, UN lugar para el aviso que
+    existe en cada corrida (vacío o no). Así ningún elemento cambia de posición entre corridas:
+    si cambiaba (antes el aviso verde iba arriba y desaparecía al guardar), mientras la IA
+    procesaba Streamlit mostraba en gris la caja de la corrida anterior y la página saltaba.
+
+    Si la IA no responde, la carga queda pendiente y se ve en un recuadro debajo, con Descartar.
+    """
+    repo = get_repositorio()
+    if 'carga_restaurar' in st.session_state:   # antes de crear la caja: después ya no se puede cambiar
+        st.session_state['texto_carga'] = st.session_state.pop('carga_restaurar')
+    with st.container(key="carga"):
+        with st.form("carga_movimiento", clear_on_submit=True):
+            texto = st.text_area(
+                "✍️ Cargar movimiento",
+                placeholder="Ej: 15000 super coto\nCobré 800000 de sueldo\nMETA: Viaje, 2000000, 2027-06-30",
+                help="Un movimiento por línea. Para una meta, empezá la línea con META.",
+                height=90,
+                key="texto_carga",
+            )
+            enviado = st.form_submit_button("Guardar", type="primary", width="stretch")
+        estado = st.empty()  # el único lugar del aviso: procesando, guardado, pendiente o error
+        pendientes = _pendientes(repo, cliente)
+        render_pendientes(repo, cliente, pendientes)
+
+    if enviado and texto.strip():
+        if pendiente_igual(texto, pendientes):
+            st.session_state['carga_repetida'] = texto   # primero se pregunta (abajo)
+        else:
+            st.session_state.pop('carga_repetida', None)
+            _enviar_carga(repo, cliente, texto, estado)
+            return
+
+    repetida = st.session_state.get('carga_repetida')
+    if repetida:
+        with estado.container():
+            st.warning("Ya tenés esta carga pendiente. ¿Es otra?")
+            col_si, col_no = st.columns(2)
+            es_otra = col_si.button("Sí, es otra", key="repetida_si", width="stretch")
+            cancelar = col_no.button("No, cancelar", key="repetida_no", width="stretch")
+        if es_otra:
+            st.session_state.pop('carga_repetida', None)
+            _enviar_carga(repo, cliente, repetida, estado)
+        elif cancelar:
+            st.session_state.pop('carga_repetida', None)
+            st.session_state['aviso_info_carga'] = "No se volvió a cargar: la pendiente sigue en la lista."
+            st.rerun()
+        return
+
+    avisos = [(st.success, st.session_state.pop('aviso_carga', None)),
+              (st.warning, st.session_state.pop('aviso_meta', None)),
+              (st.warning, st.session_state.pop('aviso_pendiente_carga', None)),
+              (st.error, st.session_state.pop('aviso_error_carga', None)),
+              (st.info, st.session_state.pop('aviso_info_carga', None))]
+    avisos = [(mostrar, texto_aviso) for mostrar, texto_aviso in avisos if texto_aviso]
+    if avisos:
+        with estado.container():
+            for mostrar, texto_aviso in avisos:
+                mostrar(texto_aviso)
 
 
 # Gráficos: que se lean en un celular (leyenda horizontal, sin barra de herramientas, altura fija)

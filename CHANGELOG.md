@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased] - Phase 3: pending loads (self-healing AI, part 4a)
+### Added
+- **Pending loads** (`db/migraciones/8_cargas_pendientes.sql`, `src/logic/pendientes.py`): when no AI model answers or there is no exchange rate, a load from the app is no longer lost. The text is stored in the new `cargas_pendientes` table with its original time and an `origen` column, so it can later replace the Google Sheets draft. The nightly bot processes them oldest first, with the original date and that day's exchange rate.
+- The app shows a yellow notice instead of the error, a "Pendientes" box with a Discard button, and a one-time green notice once a pending load was processed. A text equal to one of the user's pending loads asks "¿Es otra?" before saving. If nothing could be saved, the text goes back into the box.
+- Duplicates: one `clave_envio` (uuid) per form submission stops double clicks and retries; two identical loads on purpose (two coffees) are both kept.
+- Only one process can claim a pending load, and movements, goal and status are saved in one transaction. Logs show only the load id, counts and a reason built from fixed words, never the text or amounts.
+
+### Changed
+- `processor`: `ServicioNoDisponible` (AI or exchange rate unavailable, worth retrying) is now separate from `ErrorProcesamiento` (the AI answered but did not understand).
+
 ## [Unreleased] - Phase 3: daily AI check (self-healing AI, part 1)
 ### Added
 - **Daily AI model check** (`.github/workflows/chequeo_ia.yml`, `scripts/chequeo_ia.py`, `src/logic/chequeo_ia.py`): every day at 00:00 UTC (21:00 in Argentina, 3 hours before the nightly bot) each model of the bot list (`MODELOS_IA`) and the app list (`MODELOS_IA_APP`) gets 8 generic phrases with a known answer in one call. Category, type, exact amount and, for investments, the asset must match; phrases with "lucas" and "k" catch ×1000 errors. It only reports for now: no list is changed.

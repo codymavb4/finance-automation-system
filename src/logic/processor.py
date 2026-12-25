@@ -59,6 +59,16 @@ class ErrorProcesamiento(Exception):
     """La IA no pudo procesar el borrador completo: no se guarda nada y el borrador queda intacto."""
 
 
+class ServicioNoDisponible(ErrorProcesamiento):
+    """No respondió ningún modelo de IA o no hay cotización: el texto está bien, conviene reintentar
+    más tarde (la app lo deja como carga pendiente). Si la IA respondió pero no entendió, es
+    ErrorProcesamiento a secas: reintentar daría lo mismo."""
+
+
+class SinCotizacion(ValueError):
+    """No se consiguió la cotización del día del movimiento."""
+
+
 class TransactionProcessor:
     def __init__(self, config, rapido: bool = False, medidor=None):
         """rapido: carga en la app (el usuario espera). medidor: guarda la medición de cada llamada a la IA."""
@@ -180,7 +190,7 @@ class TransactionProcessor:
             por_item: Dict[int, List[Dict[str, Any]]] = {i: [r] for i, r in locales.items()}
             if a_la_ia:
                 if not self.llm_parser.is_active():
-                    raise ErrorProcesamiento("No hay ningún modelo de IA con clave configurada (GEMINI_API_KEY o los de MODELOS_IA).")
+                    raise ServicioNoDisponible("No hay ningún modelo de IA con clave configurada (GEMINI_API_KEY o los de MODELOS_IA).")
                 # A la IA van con ids 0..n-1 (los que espera el contrato); después se traducen
                 envio = [{"id": j, "texto": it["texto"]} for j, it in enumerate(a_la_ia)]
                 print(f"[INFO] Procesando {len(envio)} items...")
@@ -188,9 +198,9 @@ class TransactionProcessor:
                 try:
                     ai_results = self.llm_parser.parse_batch(envio)
                 except Exception as e:
-                    raise ErrorProcesamiento(f"Error de la IA: {e}") from e
+                    raise ServicioNoDisponible(f"Error de la IA: {e}") from e
                 if not ai_results:
-                    raise ErrorProcesamiento("La IA no devolvió resultados (¿caída o límite de uso?).")
+                    raise ServicioNoDisponible("La IA no devolvió resultados (¿caída o límite de uso?).")
 
                 ids = self._ids_devueltos(ai_results, len(envio))
                 faltan = [i for i in range(len(envio)) if i not in ids]
@@ -212,6 +222,8 @@ class TransactionProcessor:
                             hora_carga=row_dates[item_id] if row_has_ts[item_id] else None,
                             texto=items_for_llm[item_id]["texto"],
                         ))
+                    except SinCotizacion as e:
+                        raise ServicioNoDisponible(f"Sin cotización ({e}): no se guarda nada.") from e
                     except Exception as e:
                         raise ErrorProcesamiento(f"Resultado de la IA inválido ({e}): no se guarda nada.") from e
                 if diccionario is not None and item_id not in locales and len(por_item[item_id]) == 1:
@@ -294,7 +306,7 @@ class TransactionProcessor:
             valor = self.dolar_service.get_rate_on(mov_dt.date(), rate_type, punta, today=now.date())
             if valor <= 0:
                 # Antes se usaba 1.0 y "100 dólares" quedaban como $100: mejor reintentar
-                raise ValueError(f"no hay cotización '{rate_type}' para el {mov_dt:%Y-%m-%d}")
+                raise SinCotizacion(f"no hay cotización '{rate_type}' para el {mov_dt:%Y-%m-%d}")
             return valor
 
         clase = activo_por_simbolo(tipo_activo)

@@ -16,7 +16,8 @@ from typing import Any, Dict, Iterator, List, Optional
 
 import pytz
 
-from src.data.base import COLUMNAS_FILA, Cliente, Meta, RepositorioDatos, numero_de_celda
+from src.data.base import (COLUMNAS_FILA, CargaPendiente, Cliente, Meta, PendienteYaTomada, RepositorioDatos,
+                           numero_de_celda)
 
 TZ = pytz.timezone("America/Argentina/Buenos_Aires")
 ORIGENES = ("migracion", "bot", "app", "api")
@@ -105,6 +106,8 @@ def registro_a_movimiento(r: Dict[str, Any]) -> Dict[str, Any]:
 
 # ---------- Repositorio ----------
 class RepositorioPostgres(RepositorioDatos):
+    soporta_pendientes = True
+
     def __init__(self, dsn: Optional[str] = None, conexion=None, **_ignorados):
         """
         dsn:      DATABASE_URL (por defecto, la de secrets/.env)
@@ -201,18 +204,24 @@ class RepositorioPostgres(RepositorioDatos):
     def guardar_movimientos(self, cliente: Cliente, filas: List[List[Any]], origen: str = "bot") -> None:
         if not filas:
             return
+        usuario_id = self._id(cliente)
+        with self._tx() as cur:
+            self._insertar_movimientos(cur, usuario_id, filas, origen)
+
+    @staticmethod
+    def _insertar_movimientos(cur, usuario_id: int, filas: List[List[Any]], origen: str) -> None:
+        if not filas:
+            return
         if origen not in ORIGENES:
             raise ValueError(f"origen '{origen}' no válido. Opciones: {', '.join(ORIGENES)}.")
-        usuario_id = self._id(cliente)
         parametros = [{**fila_a_parametros(f), "usuario_id": usuario_id, "origen": origen} for f in filas]
-        with self._tx() as cur:
-            cur.executemany(
-                "insert into movimientos (usuario_id, cargado_en, fecha_movimiento, descripcion, categoria, "
-                "monto, tipo_activo, simbolo, cantidad, cotizacion, texto_original, origen) values (%(usuario_id)s, "
-                "%(cargado_en)s, %(fecha_movimiento)s, %(descripcion)s, %(categoria)s, %(monto)s, "
-                "%(tipo_activo)s, %(simbolo)s, %(cantidad)s, %(cotizacion)s, %(texto_original)s, %(origen)s)",
-                parametros,
-            )
+        cur.executemany(
+            "insert into movimientos (usuario_id, cargado_en, fecha_movimiento, descripcion, categoria, "
+            "monto, tipo_activo, simbolo, cantidad, cotizacion, texto_original, origen) values (%(usuario_id)s, "
+            "%(cargado_en)s, %(fecha_movimiento)s, %(descripcion)s, %(categoria)s, %(monto)s, "
+            "%(tipo_activo)s, %(simbolo)s, %(cantidad)s, %(cotizacion)s, %(texto_original)s, %(origen)s)",
+            parametros,
+        )
 
     # ---------- Metas ----------
     def leer_meta(self, cliente: Cliente) -> Optional[Meta]:
@@ -227,15 +236,118 @@ class RepositorioPostgres(RepositorioDatos):
         return Meta(nombre=r["nombre"], monto=float(r["monto_objetivo"]), fecha=fecha)
 
     def guardar_meta(self, cliente: Cliente, meta: Meta) -> None:
-        if not meta.monto or meta.monto <= 0:  # meta_desde_lista ya las filtra; esto es por si acaso
-            raise ValueError(f"La meta '{meta.nombre}' no tiene un monto válido ({meta.monto}).")
-        fecha = _fecha(meta.fecha) if meta.fecha else None
+        self._validar_meta(meta)   # antes de conectarse
         usuario_id = self._id(cliente)
         with self._tx() as cur:
-            # La anterior queda como historial; una sola activa por usuario
-            cur.execute("update metas set activa = false where usuario_id = %s and activa", (usuario_id,))
-            cur.execute("insert into metas (usuario_id, nombre, monto_objetivo, fecha_objetivo) "
-                        "values (%s, %s, %s, %s)", (usuario_id, meta.nombre, meta.monto, fecha))
+            self._insertar_meta(cur, usuario_id, meta)
+
+    @staticmethod
+    def _validar_meta(meta: Meta) -> None:
+        if not meta.monto or meta.monto <= 0:  # meta_desde_lista ya las filtra; esto es por si acaso
+            raise ValueError(f"La meta '{meta.nombre}' no tiene un monto válido ({meta.monto}).")
+
+    @classmethod
+    def _insertar_meta(cls, cur, usuario_id: int, meta: Meta) -> None:
+        cls._validar_meta(meta)
+        fecha = _fecha(meta.fecha) if meta.fecha else None
+        # La anterior queda como historial; una sola activa por usuario
+        cur.execute("update metas set activa = false where usuario_id = %s and activa", (usuario_id,))
+        cur.execute("insert into metas (usuario_id, nombre, monto_objetivo, fecha_objetivo) "
+                    "values (%s, %s, %s, %s)", (usuario_id, meta.nombre, meta.monto, fecha))
+
+    # ---------- Cargas pendientes (IA que se repara sola, parte 4) ----------
+    TRABADA_MIN = 15   # una 'procesando' más vieja que esto se considera abandonada y se puede volver a tomar
+    _CAMPOS_PENDIENTE = "c.id, c.usuario_id, c.texto, c.cargado_en, c.estado, c.origen, c.intentos, c.tomada_en, c.movimientos"
+
+    @staticmethod
+    def _a_pendiente(r: Dict[str, Any], cliente: Optional[Cliente] = None) -> CargaPendiente:
+        return CargaPendiente(id=r["id"], usuario_id=r["usuario_id"], texto=r["texto"], cargado_en=r["cargado_en"],
+                              estado=r["estado"], origen=r["origen"], intentos=r["intentos"],
+                              tomada_en=r["tomada_en"], movimientos=r["movimientos"], cliente=cliente)
+
+    def crear_pendiente(self, cliente: Cliente, texto: str, cargado_en: datetime, clave_envio: str,
+                        origen: str = "app") -> int:
+        if origen not in ("app", "api", "bot"):
+            raise ValueError(f"origen '{origen}' no válido para una carga pendiente.")
+        usuario_id = self._id(cliente)
+        with self._tx() as cur:
+            cur.execute("insert into cargas_pendientes (usuario_id, clave_envio, origen, texto, cargado_en) "
+                        "values (%s, %s, %s, %s, %s) on conflict (clave_envio) do nothing returning id",
+                        (usuario_id, clave_envio, origen, texto, cargado_en))
+            r = cur.fetchone()
+            if r:
+                return r["id"]
+            # Misma clave: es el mismo envío (doble clic o reintento), no una carga nueva
+            cur.execute("select id from cargas_pendientes where clave_envio = %s and usuario_id = %s",
+                        (clave_envio, usuario_id))
+            r = cur.fetchone()
+        if not r:
+            raise ValueError("Esa clave de envío ya se usó para otro usuario.")
+        return r["id"]
+
+    def pendientes_del_usuario(self, cliente: Cliente) -> List[CargaPendiente]:
+        usuario_id = self._id(cliente)
+        with self._tx() as cur:
+            cur.execute(f"select {self._CAMPOS_PENDIENTE} from cargas_pendientes c where c.usuario_id = %s and "
+                        "(c.estado in ('pendiente', 'procesando') or (c.estado = 'procesada' and not c.avisada)) "
+                        "order by c.cargado_en, c.id", (usuario_id,))
+            return [self._a_pendiente(r) for r in cur.fetchall()]
+
+    def marcar_avisadas(self, cliente: Cliente, ids: List[int]) -> None:
+        if not ids:
+            return
+        with self._tx() as cur:
+            cur.execute("update cargas_pendientes set avisada = true "
+                        "where usuario_id = %s and id = any(%s) and estado = 'procesada'",
+                        (self._id(cliente), list(ids)))
+
+    def descartar_pendiente(self, cliente: Cliente, pendiente_id: int) -> bool:
+        with self._tx() as cur:
+            cur.execute("update cargas_pendientes set estado = 'descartada' "
+                        "where id = %s and usuario_id = %s and estado = 'pendiente'",
+                        (pendiente_id, self._id(cliente)))
+            return cur.rowcount == 1
+
+    def tomar_pendientes(self, limite: int, usuario_id: Optional[int] = None) -> List[CargaPendiente]:
+        """Solo de usuarios activos. `for update skip locked`: si otro proceso está tomando una, la saltea
+        en vez de esperar; el update con estado en el where hace que nunca la tomen dos."""
+        filtro = "and c.usuario_id = %(usuario)s" if usuario_id is not None else ""
+        with self._tx() as cur:
+            cur.execute(
+                "with elegidas as ("
+                " select c.id from cargas_pendientes c join usuarios u on u.id = c.usuario_id"
+                " where u.estado = 'activo' " + filtro +
+                " and ((c.estado = 'pendiente' and c.proximo_intento <= now())"
+                "  or (c.estado = 'procesando' and c.tomada_en < now() - make_interval(mins => %(trabada)s)))"
+                " order by c.cargado_en, c.id limit %(limite)s for update of c skip locked) "
+                "update cargas_pendientes c set estado = 'procesando', tomada_en = clock_timestamp() "
+                "from elegidas e, usuarios u where c.id = e.id and u.id = c.usuario_id "
+                f"returning {self._CAMPOS_PENDIENTE}, u.email, u.nombre, u.estado as estado_usuario, u.sheet_id",
+                {"usuario": usuario_id, "trabada": self.TRABADA_MIN, "limite": limite})
+            filas = cur.fetchall()
+        filas.sort(key=lambda r: (r["cargado_en"], r["id"]))
+        return [self._a_pendiente(r, Cliente(email=r["email"], nombre=r["nombre"], estado=r["estado_usuario"],
+                                             sheet_id=r["sheet_id"], id=r["usuario_id"])) for r in filas]
+
+    def completar_pendiente(self, pendiente: CargaPendiente, filas: List[List[Any]], meta: Optional[Meta]) -> None:
+        if meta:
+            self._validar_meta(meta)
+        with self._tx() as cur:
+            cur.execute("update cargas_pendientes set estado = 'procesada', procesada_en = now(), movimientos = %s, "
+                        "ultimo_error = null where id = %s and estado = 'procesando' and tomada_en = %s",
+                        (len(filas), pendiente.id, pendiente.tomada_en))
+            if cur.rowcount != 1:
+                raise PendienteYaTomada(f"La carga pendiente #{pendiente.id} ya no es de este proceso.")
+            self._insertar_movimientos(cur, pendiente.usuario_id, filas, pendiente.origen)
+            if meta:
+                self._insertar_meta(cur, pendiente.usuario_id, meta)
+
+    def devolver_pendiente(self, pendiente: CargaPendiente, motivo: str, reintentar_en_min: int = 0) -> None:
+        with self._tx() as cur:
+            cur.execute("update cargas_pendientes set estado = 'pendiente', tomada_en = null, intentos = intentos + 1, "
+                        "ultimo_error = %s, proximo_intento = now() + make_interval(mins => %s) "
+                        "where id = %s and estado = 'procesando' and tomada_en = %s",
+                        ((motivo or "")[:300], reintentar_en_min, pendiente.id, pendiente.tomada_en))
 
     # ---------- Medición de la IA (Paso 4b) ----------
     CAMPOS_LLAMADA = ("proveedor", "modelo", "modo", "tarea", "intento", "duracion_ms", "ok", "json_valido", "error",
