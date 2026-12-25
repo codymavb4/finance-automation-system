@@ -209,26 +209,21 @@ def test_la_espera_por_defecto_entra_en_el_tiempo_del_job():
 
 
 # ---------- Workflow ----------
-def test_workflow_solo_a_mano_y_horario_en_utc_antes_del_bot():
+def test_workflow_a_las_21_de_argentina_antes_del_bot():
     texto = open(os.path.join(RAIZ, ".github", "workflows", "chequeo_ia.yml"), encoding="utf-8").read()
     bot = open(os.path.join(RAIZ, ".github", "workflows", "financial_bot.yml"), encoding="utf-8").read()
     activas = [l for l in texto.splitlines() if not l.lstrip().startswith("#")]
     assert any(l.strip().startswith("workflow_dispatch") for l in activas)
     crons = [re.search(r"cron:\s*'([^']+)'", l).group(1) for l in activas if "cron:" in l]
-    # Hasta el 25/12/2026 no hay horario. Cuando se active: 00:00 UTC (21 h en Argentina),
-    # antes del bot (03:00 UTC, 00 h en Argentina).
-    assert crons in ([], ["0 0 * * *"])
+    # GitHub usa UTC: 00:00 UTC = 21 h en Argentina, antes del bot (03:00 UTC = 00 h en Argentina)
+    assert crons == ["0 0 * * *"]
     assert "cron: '0 3 * * *'" in bot
-    assert "cron: '0 0 * * *'" in texto   # el horario previsto queda escrito (comentado)
 
 
-def test_workflow_por_push_solo_en_su_rama():
+def test_workflow_sin_disparador_por_push():
     texto = open(os.path.join(RAIZ, ".github", "workflows", "chequeo_ia.yml"), encoding="utf-8").read()
     activas = "\n".join(l for l in texto.splitlines() if not l.lstrip().startswith("#"))
-    bloque = re.search(r"push:\s*\n\s*branches:\s*\n((?:\s*-\s*\S+\s*\n)+)", activas)
-    assert bloque, "falta el disparador por push"
-    ramas = re.findall(r"-\s*(\S+)", bloque.group(1))
-    assert ramas == ["chequeo-ia-diario"]           # nunca main ni otra rama
+    assert not re.search(r"^\s*push:", activas, re.M)     # en main: solo horario y a mano
 
 
 # ---------- El log no muestra contenido privado ----------

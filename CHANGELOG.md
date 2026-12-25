@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased] - Phase 3: daily AI check (self-healing AI, part 1)
+### Added
+- **Daily AI model check** (`.github/workflows/chequeo_ia.yml`, `scripts/chequeo_ia.py`, `src/logic/chequeo_ia.py`): every day at 00:00 UTC (21:00 in Argentina, 3 hours before the nightly bot) each model of the bot list (`MODELOS_IA`) and the app list (`MODELOS_IA_APP`) gets 8 generic phrases with a known answer in one call. Category, type, exact amount and, for investments, the asset must match; phrases with "lucas" and "k" catch ×1000 errors. It only reports for now: no list is changed.
+- A model that did not answer because of a temporary error (429, 5xx or a timeout) is tried once more at the end of the run, after a 2-minute wait (`CHEQUEO_ESPERA_REINTENTO`).
+- The job summary shows a per-model table, and a warning when the app list arrives empty. The job fails (and GitHub emails) only when no model of a list passed.
+- The public log never shows the prompt or private content: everything printed during a check goes through a filter that hides any private fragment and truncates long values.
+
 ## [Unreleased] - Phase 3: admin panel in tabs
 ### Added
 - The admin panel is split into tabs: client onboarding, **Clients**, AI health and slang dictionary.
