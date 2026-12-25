@@ -16,8 +16,8 @@ from typing import Any, Dict, Iterator, List, Optional
 
 import pytz
 
-from src.data.base import (COLUMNAS_FILA, CargaPendiente, Cliente, Meta, PendienteYaTomada, RepositorioDatos,
-                           numero_de_celda)
+from src.data.base import (COLUMNAS_FILA, CargaPendiente, Cliente, LimitePendientes, Meta, PendienteYaTomada,
+                           RepositorioDatos, numero_de_celda)
 
 TZ = pytz.timezone("America/Argentina/Buenos_Aires")
 ORIGENES = ("migracion", "bot", "app", "api")
@@ -260,27 +260,43 @@ class RepositorioPostgres(RepositorioDatos):
 
     # ---------- Cargas pendientes (IA que se repara sola, parte 4) ----------
     TRABADA_MIN = 15   # una 'procesando' más vieja que esto se considera abandonada y se puede volver a tomar
-    _CAMPOS_PENDIENTE = "c.id, c.usuario_id, c.texto, c.cargado_en, c.estado, c.origen, c.intentos, c.tomada_en, c.movimientos"
+    ABIERTAS = ("pendiente", "procesando", "fallida")   # las que cuentan para el límite por usuario
+    _CAMPOS_PENDIENTE = ("c.id, c.usuario_id, c.texto, c.cargado_en, c.estado, c.origen, c.intentos, c.tomada_en, "
+                         "c.movimientos, c.noches, c.ultimo_error")
 
     @staticmethod
     def _a_pendiente(r: Dict[str, Any], cliente: Optional[Cliente] = None) -> CargaPendiente:
         return CargaPendiente(id=r["id"], usuario_id=r["usuario_id"], texto=r["texto"], cargado_en=r["cargado_en"],
                               estado=r["estado"], origen=r["origen"], intentos=r["intentos"],
-                              tomada_en=r["tomada_en"], movimientos=r["movimientos"], cliente=cliente)
+                              tomada_en=r["tomada_en"], movimientos=r["movimientos"], cliente=cliente,
+                              noches=r["noches"], motivo=r["ultimo_error"])
 
     def crear_pendiente(self, cliente: Cliente, texto: str, cargado_en: datetime, clave_envio: str,
-                        origen: str = "app") -> int:
+                        origen: str = "app", primer_intento_en_min: int = 0,
+                        max_abiertas: Optional[int] = None) -> int:
         if origen not in ("app", "api", "bot"):
             raise ValueError(f"origen '{origen}' no válido para una carga pendiente.")
         usuario_id = self._id(cliente)
         with self._tx() as cur:
-            cur.execute("insert into cargas_pendientes (usuario_id, clave_envio, origen, texto, cargado_en) "
-                        "values (%s, %s, %s, %s, %s) on conflict (clave_envio) do nothing returning id",
-                        (usuario_id, clave_envio, origen, texto, cargado_en))
+            # Misma clave: es el mismo envío (doble clic, reintento), no una carga nueva (ni cuenta para el límite)
+            cur.execute("select id, usuario_id from cargas_pendientes where clave_envio = %s", (clave_envio,))
+            r = cur.fetchone()
+            if r:
+                if r["usuario_id"] != usuario_id:
+                    raise ValueError("Esa clave de envío ya se usó para otro usuario.")
+                return r["id"]
+            if max_abiertas is not None:
+                cur.execute("select count(*) as n from cargas_pendientes where usuario_id = %s and estado = any(%s)",
+                            (usuario_id, list(self.ABIERTAS)))
+                if cur.fetchone()["n"] >= max_abiertas:
+                    raise LimitePendientes(f"Ya hay {max_abiertas} cargas sin procesar.")
+            cur.execute("insert into cargas_pendientes (usuario_id, clave_envio, origen, texto, cargado_en, "
+                        "proximo_intento) values (%s, %s, %s, %s, %s, now() + make_interval(mins => %s)) "
+                        "on conflict (clave_envio) do nothing returning id",
+                        (usuario_id, clave_envio, origen, texto, cargado_en, primer_intento_en_min))
             r = cur.fetchone()
             if r:
                 return r["id"]
-            # Misma clave: es el mismo envío (doble clic o reintento), no una carga nueva
             cur.execute("select id from cargas_pendientes where clave_envio = %s and usuario_id = %s",
                         (clave_envio, usuario_id))
             r = cur.fetchone()
@@ -292,7 +308,7 @@ class RepositorioPostgres(RepositorioDatos):
         usuario_id = self._id(cliente)
         with self._tx() as cur:
             cur.execute(f"select {self._CAMPOS_PENDIENTE} from cargas_pendientes c where c.usuario_id = %s and "
-                        "(c.estado in ('pendiente', 'procesando') or (c.estado = 'procesada' and not c.avisada)) "
+                        "(c.estado in ('pendiente', 'procesando', 'fallida') or (c.estado = 'procesada' and not c.avisada)) "
                         "order by c.cargado_en, c.id", (usuario_id,))
             return [self._a_pendiente(r) for r in cur.fetchall()]
 
@@ -307,26 +323,49 @@ class RepositorioPostgres(RepositorioDatos):
     def descartar_pendiente(self, cliente: Cliente, pendiente_id: int) -> bool:
         with self._tx() as cur:
             cur.execute("update cargas_pendientes set estado = 'descartada' "
-                        "where id = %s and usuario_id = %s and estado = 'pendiente'",
+                        "where id = %s and usuario_id = %s and estado in ('pendiente', 'fallida')",
                         (pendiente_id, self._id(cliente)))
             return cur.rowcount == 1
 
-    def tomar_pendientes(self, limite: int, usuario_id: Optional[int] = None) -> List[CargaPendiente]:
+    def reintentar_fallida(self, cliente: Cliente, pendiente_id: int) -> bool:
+        with self._tx() as cur:
+            cur.execute("update cargas_pendientes set estado = 'pendiente', intentos = 0, noches = 0, "
+                        "ultimo_error = null, tomada_en = null, proximo_intento = now() "
+                        "where id = %s and usuario_id = %s and estado = 'fallida'",
+                        (pendiente_id, self._id(cliente)))
+            return cur.rowcount == 1
+
+    def tomar_pendientes(self, limite: int, usuario_id: Optional[int] = None, modo: str = "bot",
+                         excluir: Any = (), ids: Optional[List[int]] = None,
+                         max_intentos_app: int = 3) -> List[CargaPendiente]:
         """Solo de usuarios activos. `for update skip locked`: si otro proceso está tomando una, la saltea
         en vez de esperar; el update con estado en el where hace que nunca la tomen dos."""
-        filtro = "and c.usuario_id = %(usuario)s" if usuario_id is not None else ""
+        if modo not in ("app", "bot"):
+            raise ValueError(f"modo '{modo}' no válido.")
+        filtros = []
+        if usuario_id is not None:
+            filtros.append("c.usuario_id = %(usuario)s")
+        if ids is not None:
+            filtros.append("c.id = any(%(ids)s)")
+        if excluir:
+            filtros.append("not (c.id = any(%(excluir)s))")
+        if modo == "app":   # la app respeta los turnos (5 min, 30 min, 2 h) y no pasa de max_intentos_app
+            turno = "c.proximo_intento <= now() and c.intentos - c.noches < %(max_app)s"
+        else:               # el bot prueba todas una vez por noche
+            turno = "true"
         with self._tx() as cur:
             cur.execute(
                 "with elegidas as ("
                 " select c.id from cargas_pendientes c join usuarios u on u.id = c.usuario_id"
-                " where u.estado = 'activo' " + filtro +
-                " and ((c.estado = 'pendiente' and c.proximo_intento <= now())"
+                " where u.estado = 'activo' " + "".join(f" and {f}" for f in filtros) +
+                f" and ((c.estado = 'pendiente' and {turno})"
                 "  or (c.estado = 'procesando' and c.tomada_en < now() - make_interval(mins => %(trabada)s)))"
                 " order by c.cargado_en, c.id limit %(limite)s for update of c skip locked) "
                 "update cargas_pendientes c set estado = 'procesando', tomada_en = clock_timestamp() "
                 "from elegidas e, usuarios u where c.id = e.id and u.id = c.usuario_id "
                 f"returning {self._CAMPOS_PENDIENTE}, u.email, u.nombre, u.estado as estado_usuario, u.sheet_id",
-                {"usuario": usuario_id, "trabada": self.TRABADA_MIN, "limite": limite})
+                {"usuario": usuario_id, "ids": list(ids or []), "excluir": list(excluir or []),
+                 "max_app": max_intentos_app, "trabada": self.TRABADA_MIN, "limite": limite})
             filas = cur.fetchall()
         filas.sort(key=lambda r: (r["cargado_en"], r["id"]))
         return [self._a_pendiente(r, Cliente(email=r["email"], nombre=r["nombre"], estado=r["estado_usuario"],
@@ -345,12 +384,44 @@ class RepositorioPostgres(RepositorioDatos):
             if meta:
                 self._insertar_meta(cur, pendiente.usuario_id, meta)
 
-    def devolver_pendiente(self, pendiente: CargaPendiente, motivo: str, reintentar_en_min: int = 0) -> None:
+    def devolver_pendiente(self, pendiente: CargaPendiente, motivo: str, reintentar_en_min: int = 0,
+                           noche: bool = False, noches_para_fallida: int = 3) -> str:
         with self._tx() as cur:
-            cur.execute("update cargas_pendientes set estado = 'pendiente', tomada_en = null, intentos = intentos + 1, "
-                        "ultimo_error = %s, proximo_intento = now() + make_interval(mins => %s) "
-                        "where id = %s and estado = 'procesando' and tomada_en = %s",
-                        ((motivo or "")[:300], reintentar_en_min, pendiente.id, pendiente.tomada_en))
+            cur.execute("update cargas_pendientes set "
+                        "estado = case when %(noche)s and noches + 1 >= %(max)s then 'fallida' else 'pendiente' end, "
+                        "noches = noches + case when %(noche)s then 1 else 0 end, "
+                        "tomada_en = null, intentos = intentos + 1, ultimo_error = %(motivo)s, "
+                        "proximo_intento = now() + make_interval(mins => %(espera)s) "
+                        "where id = %(id)s and estado = 'procesando' and tomada_en = %(tomada)s returning estado",
+                        {"noche": noche, "max": noches_para_fallida, "motivo": (motivo or "")[:300],
+                         "espera": reintentar_en_min, "id": pendiente.id, "tomada": pendiente.tomada_en})
+            r = cur.fetchone()
+        if not r:
+            raise PendienteYaTomada(f"La carga pendiente #{pendiente.id} ya no es de este proceso.")
+        return r["estado"]
+
+    def marcar_fallida(self, pendiente: CargaPendiente, motivo: str) -> None:
+        with self._tx() as cur:
+            cur.execute("update cargas_pendientes set estado = 'fallida', tomada_en = null, intentos = intentos + 1, "
+                        "ultimo_error = %s where id = %s and estado = 'procesando' and tomada_en = %s",
+                        ((motivo or "")[:300], pendiente.id, pendiente.tomada_en))
+            if cur.rowcount != 1:
+                raise PendienteYaTomada(f"La carga pendiente #{pendiente.id} ya no es de este proceso.")
+
+    def contar_pendientes(self) -> Dict[str, int]:
+        with self._tx() as cur:
+            cur.execute("select estado, count(*) as n from cargas_pendientes group by estado")
+            conteo = {r["estado"]: r["n"] for r in cur.fetchall()}
+            cur.execute("select count(*) as n from cargas_pendientes "
+                        "where estado = 'procesada' and procesada_en > now() - interval '7 days'")
+            conteo["procesadas_7d"] = cur.fetchone()["n"]
+        return conteo
+
+    def limpiar_pendientes(self, dias: int = 30) -> int:
+        with self._tx() as cur:
+            cur.execute("delete from cargas_pendientes where estado in ('procesada', 'descartada') "
+                        "and actualizada_en < now() - make_interval(days => %s)", (dias,))
+            return cur.rowcount
 
     # ---------- Medición de la IA (Paso 4b) ----------
     CAMPOS_LLAMADA = ("proveedor", "modelo", "modo", "tarea", "intento", "duracion_ms", "ok", "json_valido", "error",

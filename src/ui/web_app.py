@@ -19,7 +19,8 @@ from src.services.secrets_helper import is_admin, get_setting
 from src.data import obtener_repositorio
 from src.data.base import meta_como_filas
 from src.logic.carga import cargar_texto, mensaje_carga
-from src.logic.pendientes import hora_corta, mensaje_pendiente, mensaje_procesada, pendiente_igual
+from src.logic.pendientes import (MAX_POR_APERTURA, hora_corta, mensaje_fallida, mensaje_pendiente,
+                                  mensaje_procesada, pendiente_igual, procesar_pendientes)
 from src.logic.formato import cantidad, dolares, escapar_markdown, pesos, plazo_meta, porcentaje
 from src.ui.cotizaciones import html_cotizaciones, tarjetas_cotizacion
 from src.ui.tabla_activos import linea_fuentes, tabla_activos
@@ -189,9 +190,10 @@ def _pendientes(repo, cliente):
 
 
 def render_pendientes(repo, cliente, pendientes):
-    """Recuadro de pendientes con Descartar, y el aviso verde (una vez) de las que ya se procesaron."""
+    """Recuadro de pendientes (Descartar) y fallidas (Reintentar y Descartar), y el aviso verde (una vez)
+    de las que ya se procesaron."""
     procesadas = [p for p in pendientes if p.estado == "procesada"]
-    abiertas = [p for p in pendientes if p.estado in ("pendiente", "procesando")]
+    abiertas = [p for p in pendientes if p.estado in ("pendiente", "procesando", "fallida")]
     for p in procesadas:
         st.success(mensaje_procesada(p))
     if procesadas:
@@ -207,19 +209,77 @@ def render_pendientes(repo, cliente, pendientes):
         st.caption("Se procesan solas cuando vuelva la IA, con su fecha y hora. Todavía no están en los totales.")
         for p in abiertas:
             texto = escapar_markdown(" / ".join(l.strip() for l in p.texto.splitlines() if l.strip()))
+            if p.estado == "fallida":
+                col_texto, col_reintentar, col_descartar = st.columns([3, 1, 1], vertical_alignment="center")
+                col_texto.markdown(f"❌ {hora_corta(p.cargado_en)} · {texto}  \n"
+                                   f":gray[{escapar_markdown(mensaje_fallida(p))}]")
+                if col_reintentar.button("Reintentar", key=f"reintentar_{p.id}", width="stretch"):
+                    _reintentar_fallida(repo, cliente, p)
+                if col_descartar.button("Descartar", key=f"descartar_{p.id}", width="stretch"):
+                    _descartar(repo, cliente, p)
+                continue
             col_texto, col_boton = st.columns([4, 1], vertical_alignment="center")
             col_texto.markdown(f"{hora_corta(p.cargado_en)} · {texto}")
             if p.estado == "procesando":
                 col_boton.caption("Procesando…")
             elif col_boton.button("Descartar", key=f"descartar_{p.id}", width="stretch"):
-                try:
-                    ok = repo.descartar_pendiente(cliente, p.id)
-                except Exception as e:
-                    ok = False
-                    print(f"[WARN] No se pudo descartar la carga pendiente #{p.id}: {type(e).__name__}")
-                st.session_state['aviso_info_carga'] = ("🗑️ Carga pendiente descartada." if ok else
-                                                        "No se pudo descartar: puede que ya se esté procesando.")
-                st.rerun()
+                _descartar(repo, cliente, p)
+
+
+def _descartar(repo, cliente, p):
+    try:
+        ok = repo.descartar_pendiente(cliente, p.id)
+    except Exception as e:
+        ok = False
+        print(f"[WARN] No se pudo descartar la carga pendiente #{p.id}: {type(e).__name__}")
+    st.session_state['aviso_info_carga'] = ("🗑️ Carga pendiente descartada." if ok else
+                                            "No se pudo descartar: puede que ya se esté procesando.")
+    st.rerun()
+
+
+def _reintentar_fallida(repo, cliente, p):
+    """Vuelve a 'pendiente' con las cuentas en cero y se prueba en ese momento, en modo app."""
+    try:
+        if not repo.reintentar_fallida(cliente, p.id):
+            aviso = "No se pudo reintentar: puede que ya se esté procesando."
+        else:
+            with st.spinner("Procesando con la IA..."):
+                res = procesar_pendientes(repo, get_processor(), 1, usuario_id=cliente.id, modo="app", ids=[p.id],
+                                          modo_diccionario=get_setting("DICCIONARIO_MODO"))
+            if res.procesadas:
+                aviso = None                        # el aviso verde sale de la lista en la próxima corrida
+                _load_data_cached.clear()
+            elif res.fallidas:
+                aviso = "Volvió a fallar: revisá el texto, descartala y cargala de nuevo corregida."
+            else:
+                aviso = "La IA sigue sin responder: quedó pendiente y se reintenta sola."
+    except Exception as e:
+        aviso = "No se pudo reintentar ahora: quedó en la lista."
+        print(f"[WARN] No se pudo reintentar la carga pendiente #{p.id}: {type(e).__name__}")
+    if aviso:
+        st.session_state['aviso_info_carga'] = aviso
+    st.rerun()
+
+
+def reintentar_pendientes_al_abrir(cliente):
+    """Al final de la página, con el dashboard ya mostrado: como mucho MAX_POR_APERTURA pendientes de su
+    turno (5 min, 30 min, 2 h), las más viejas, UNA vez por sesión (no en cada recarga de Streamlit)."""
+    if st.session_state.get('pendientes_reintentadas'):
+        return
+    st.session_state['pendientes_reintentadas'] = True
+    repo = get_repositorio()
+    if cliente is None or not getattr(repo, "soporta_pendientes", False):
+        return
+    try:
+        with st.spinner("Reintentando cargas pendientes..."):
+            res = procesar_pendientes(repo, get_processor(), MAX_POR_APERTURA, usuario_id=cliente.id, modo="app",
+                                      modo_diccionario=get_setting("DICCIONARIO_MODO"))
+    except Exception as e:
+        print(f"[WARN] No se pudieron reintentar las cargas pendientes: {type(e).__name__}")
+        return
+    if res.procesadas or res.fallidas:
+        _load_data_cached.clear()
+        st.rerun()   # para mostrar el aviso verde, la fallida en el recuadro y los totales nuevos
 
 
 def _enviar_carga(repo, cliente, texto, estado):
@@ -831,6 +891,7 @@ def main():
                 st.caption(fuentes)
 
     st.markdown(render_footer(), unsafe_allow_html=True)
+    reintentar_pendientes_al_abrir(st.session_state['cliente'])   # último: el dashboard ya se ve
 
 if __name__ == "__main__":
     main()

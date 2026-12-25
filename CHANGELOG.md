@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased] - Phase 3: pending loads, retries and failures (self-healing AI, part 4b)
+### Added
+- The app retries a user's pending loads 5 min, 30 min and 2 h after they were saved, at most 3 per visit, once per session and only after the dashboard is shown.
+- The nightly bot tries every pending load once per night (new `noches` column, `db/migraciones/9_cargas_pendientes_noches.sql`). After 3 nights a load becomes **failed**; the user sees it in the box with **Reintentar** (tried again right away) and **Descartar**.
+- At most 20 open loads per user (pending, in progress or failed), with a clear message when the limit is reached.
+- Admin panel, AI health tab: count of pending, in progress, failed and processed (last 7 days) loads. The bot adds a GitHub warning, with counts only, when loads become failed.
+- Processed and discarded loads older than 30 days are deleted by the bot.
+
+### Changed
+- Content problems (missing amount, or a valid AI answer with no movements) make a pending load fail right away, because retrying will not fix them. Model problems (broken JSON, an empty or invalid answer, missing items or unknown ids) are treated like an AI that did not answer and follow the normal retries.
+
 ## [Unreleased] - Phase 3: pending loads (self-healing AI, part 4a)
 ### Added
 - **Pending loads** (`db/migraciones/8_cargas_pendientes.sql`, `src/logic/pendientes.py`): when no AI model answers or there is no exchange rate, a load from the app is no longer lost. The text is stored in the new `cargas_pendientes` table with its original time and an `origen` column, so it can later replace the Google Sheets draft. The nightly bot processes them oldest first, with the original date and that day's exchange rate.

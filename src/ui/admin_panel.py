@@ -17,11 +17,36 @@ import src.services.admin_service
 # FORZAR RECARGA: Para evitar problemas de caché en Streamlit Cloud
 importlib.reload(src.services.admin_service)
 
+def render_cargas_pendientes(repo):
+    """IA que se repara sola, parte 4b: cuántas cargas esperan a la IA (solo cantidades, sin textos)."""
+    if not getattr(repo, "soporta_pendientes", False):
+        return
+    try:
+        conteo = repo.contar_pendientes()
+    except Exception as e:
+        st.error(f"No se pudieron contar las cargas pendientes: {type(e).__name__}")
+        return
+    st.subheader("Cargas pendientes")
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("Pendientes", conteo.get("pendiente", 0))
+    col2.metric("En proceso", conteo.get("procesando", 0))
+    col3.metric("Fallidas", conteo.get("fallida", 0))
+    col4.metric("Procesadas (7 días)", conteo.get("procesadas_7d", 0))
+    if conteo.get("fallida", 0):
+        st.warning(f"⚠️ {conteo['fallida']} carga(s) fallida(s): el usuario las ve en la app con Reintentar y "
+                   "Descartar.")
+    st.divider()
+
+
 def render_salud_ia():
     """Paso 4b: cómo vienen los modelos de IA (últimas 24 h contra los 7 días anteriores)."""
     from src.data import obtener_repositorio
     from src.logic import salud_ia
 
+    try:
+        render_cargas_pendientes(obtener_repositorio())
+    except Exception as e:
+        st.error(f"No se pudo leer la base: {type(e).__name__}")
     try:
         resumen = obtener_repositorio().resumen_llamadas_ia()
     except Exception as e:

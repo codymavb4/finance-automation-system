@@ -108,7 +108,8 @@ class LLMTransactionParser:
         # Si todos los modelos fallan, el error sube con la causa de cada uno y el
         # processor no guarda nada.
         parsed_data = self._generate_json(prompt, tarea="movimientos")
-        return parsed_data if isinstance(parsed_data, list) else []
+        # None = la respuesta no tiene el formato pedido (falla del modelo); [] = respuesta válida sin movimientos
+        return parsed_data if isinstance(parsed_data, list) else None
 
     def _get_categories_string(self) -> str:
         all_cats = set(self.config.PRIORITY_KEYWORDS.values())

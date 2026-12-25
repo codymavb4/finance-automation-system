@@ -119,10 +119,16 @@ class CargaPendiente:
     tomada_en: Optional[datetime] = None
     movimientos: Optional[int] = None
     cliente: Optional[Cliente] = None   # lo completa tomar_pendientes (el bot no tiene la sesión del usuario)
+    noches: int = 0                     # noches que la intentó el bot (intentos - noches = desde la app)
+    motivo: Optional[str] = None        # ultimo_error: por qué no se pudo (vocabulario fijo, sin texto)
 
 
 class PendienteYaTomada(Exception):
     """Otro proceso la tomó o la terminó mientras tanto: no se guarda nada."""
+
+
+class LimitePendientes(Exception):
+    """El usuario ya tiene el máximo de cargas abiertas (pendientes, en proceso o fallidas)."""
 
 
 class RepositorioDatos(ABC):
@@ -228,31 +234,54 @@ class RepositorioDatos(ABC):
 
     # ---------- Cargas pendientes (IA que se repara sola, parte 4). Sin base (Sheets): no hay ----------
     def crear_pendiente(self, cliente: Cliente, texto: str, cargado_en: datetime, clave_envio: str,
-                        origen: str = "app") -> int:
+                        origen: str = "app", primer_intento_en_min: int = 0,
+                        max_abiertas: Optional[int] = None) -> int:
         """Guarda el texto para procesarlo después. La misma clave_envio (doble clic, reintento) devuelve
-        la misma pendiente en vez de crear otra."""
+        la misma pendiente en vez de crear otra. LimitePendientes si ya tiene max_abiertas abiertas."""
         raise NotImplementedError("Las cargas pendientes necesitan DATA_BACKEND=postgres.")
 
     def pendientes_del_usuario(self, cliente: Cliente) -> List[CargaPendiente]:
-        """Las pendientes y en proceso del usuario, más las procesadas que todavía no se le avisaron."""
+        """Las pendientes, en proceso y fallidas del usuario, más las procesadas que todavía no se le avisaron."""
         return []
 
     def marcar_avisadas(self, cliente: Cliente, ids: List[int]) -> None:
         pass
 
     def descartar_pendiente(self, cliente: Cliente, pendiente_id: int) -> bool:
-        """True si estaba pendiente y se descartó (una en proceso no se puede descartar)."""
+        """True si estaba pendiente o fallida y se descartó (una en proceso no se puede descartar)."""
         return False
 
-    def tomar_pendientes(self, limite: int, usuario_id: Optional[int] = None) -> List[CargaPendiente]:
-        """Marca como 'procesando' las más viejas cuyo turno llegó (y las trabadas) y las devuelve.
+    def reintentar_fallida(self, cliente: Cliente, pendiente_id: int) -> bool:
+        """Una fallida vuelve a 'pendiente' con las cuentas en cero. True si era fallida y del usuario."""
+        return False
+
+    def tomar_pendientes(self, limite: int, usuario_id: Optional[int] = None, modo: str = "bot",
+                         excluir: Any = (), ids: Optional[List[int]] = None,
+                         max_intentos_app: int = 3) -> List[CargaPendiente]:
+        """Marca como 'procesando' las más viejas y las devuelve (también las trabadas).
+        modo 'app': solo las de su turno (proximo_intento) y con menos de max_intentos_app intentos de la app.
+        modo 'bot': todas las pendientes, sin mirar el turno, salvo las de `excluir` (ya probadas esta noche).
         Dos procesos a la vez nunca toman la misma."""
         return []
+
+    def contar_pendientes(self) -> Dict[str, int]:
+        """{estado: cantidad} de todos los usuarios, más 'procesadas_7d' (panel de admin, sin textos)."""
+        return {}
+
+    def limpiar_pendientes(self, dias: int = 30) -> int:
+        """Borra las procesadas y descartadas sin cambios hace más de `dias`. Devuelve cuántas borró."""
+        return 0
 
     def completar_pendiente(self, pendiente: CargaPendiente, filas: List[List[Any]], meta: Optional[Meta]) -> None:
         """En UNA transacción: guarda movimientos y meta y la marca procesada. PendienteYaTomada si ya no es suya."""
         raise NotImplementedError("Las cargas pendientes necesitan DATA_BACKEND=postgres.")
 
-    def devolver_pendiente(self, pendiente: CargaPendiente, motivo: str, reintentar_en_min: int = 0) -> None:
-        """No se pudo procesar: vuelve a 'pendiente' con un intento más y el motivo (nunca el texto)."""
+    def devolver_pendiente(self, pendiente: CargaPendiente, motivo: str, reintentar_en_min: int = 0,
+                           noche: bool = False, noches_para_fallida: int = 3) -> str:
+        """No se pudo procesar: vuelve a 'pendiente' con un intento más y el motivo (nunca el texto).
+        noche=True (el bot): suma una noche; a las noches_para_fallida pasa a 'fallida'. Devuelve el estado."""
+        raise NotImplementedError("Las cargas pendientes necesitan DATA_BACKEND=postgres.")
+
+    def marcar_fallida(self, pendiente: CargaPendiente, motivo: str) -> None:
+        """Reintentar no la arregla (falta el monto, no hay movimientos): pasa a 'fallida' enseguida."""
         raise NotImplementedError("Las cargas pendientes necesitan DATA_BACKEND=postgres.")
