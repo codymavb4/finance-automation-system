@@ -204,26 +204,40 @@ def render_pendientes(repo, cliente, pendientes):
         _load_data_cached.clear()  # que el dashboard ya las incluya
     if not abiertas:
         return
+    en_espera = [p for p in abiertas if p.estado != "fallida"]
+    fallidas = [p for p in abiertas if p.estado == "fallida"]
     with st.container(border=True, key="pendientes"):
-        st.markdown(f"**⏳ Pendientes ({len(abiertas)})**")
-        st.caption("Se procesan solas cuando vuelva la IA, con su fecha y hora. Todavía no están en los totales.")
-        for p in abiertas:
-            texto = escapar_markdown(" / ".join(l.strip() for l in p.texto.splitlines() if l.strip()))
-            if p.estado == "fallida":
-                col_texto, col_reintentar, col_descartar = st.columns([3, 1, 1], vertical_alignment="center")
-                col_texto.markdown(f"❌ {hora_corta(p.cargado_en)} · {texto}  \n"
-                                   f":gray[{escapar_markdown(mensaje_fallida(p))}]")
-                if col_reintentar.button("Reintentar", key=f"reintentar_{p.id}", width="stretch"):
-                    _reintentar_fallida(repo, cliente, p)
-                if col_descartar.button("Descartar", key=f"descartar_{p.id}", width="stretch"):
-                    _descartar(repo, cliente, p)
-                continue
-            col_texto, col_boton = st.columns([4, 1], vertical_alignment="center")
-            col_texto.markdown(f"{hora_corta(p.cargado_en)} · {texto}")
-            if p.estado == "procesando":
-                col_boton.caption("Procesando…")
-            elif col_boton.button("Descartar", key=f"descartar_{p.id}", width="stretch"):
+        if en_espera:
+            st.markdown(f"**⏳ Pendientes ({len(en_espera)})**")
+            st.caption("Se procesan solas cuando vuelva la IA, con su fecha y hora. Todavía no están en los totales.")
+            _filas_pendientes(repo, cliente, en_espera)
+        if en_espera and fallidas:
+            st.divider()
+        if fallidas:
+            st.markdown(f"**❌ Cargas que no se pudieron procesar ({len(fallidas)})**")
+            st.caption("No se procesan solas: corregilas cargándolas de nuevo o descartalas. "
+                       "Reintentar las prueba otra vez. Todavía no están en los totales.")
+            _filas_pendientes(repo, cliente, fallidas)
+
+
+def _filas_pendientes(repo, cliente, cargas):
+    for p in cargas:
+        texto = escapar_markdown(" / ".join(l.strip() for l in p.texto.splitlines() if l.strip()))
+        if p.estado == "fallida":
+            col_texto, col_reintentar, col_descartar = st.columns([3, 1, 1], vertical_alignment="center")
+            col_texto.markdown(f"❌ {hora_corta(p.cargado_en)} · {texto}  \n"
+                               f":gray[{escapar_markdown(mensaje_fallida(p))}]")
+            if col_reintentar.button("Reintentar", key=f"reintentar_{p.id}", width="stretch"):
+                _reintentar_fallida(repo, cliente, p)
+            if col_descartar.button("Descartar", key=f"descartar_{p.id}", width="stretch"):
                 _descartar(repo, cliente, p)
+            continue
+        col_texto, col_boton = st.columns([4, 1], vertical_alignment="center")
+        col_texto.markdown(f"{hora_corta(p.cargado_en)} · {texto}")
+        if p.estado == "procesando":
+            col_boton.caption("Procesando…")
+        elif col_boton.button("Descartar", key=f"descartar_{p.id}", width="stretch"):
+            _descartar(repo, cliente, p)
 
 
 def _descartar(repo, cliente, p):

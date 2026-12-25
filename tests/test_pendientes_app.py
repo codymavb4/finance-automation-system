@@ -29,7 +29,7 @@ class Repo:
     soporta_pendientes = True
     def pendientes_del_usuario(self, cliente):
         lista = []
-        if MODO in ("repetida", "lista"):
+        if MODO in ("repetida", "lista", "fallida_mixta"):
             lista.append(CargaPendiente(7, 5, "birra 3500", CARGADO))
             lista.append(CargaPendiente(8, 5, "nafta 20k", CARGADO, estado="procesando"))
         if MODO == "procesada":
@@ -162,7 +162,10 @@ def test_fallida_con_reintentar_y_descartar():
     at = app("fallida")
     assert not at.exception
     textos = " ".join(m.value for m in at.markdown)
-    assert "hola" in textos and "no se encontró ningún movimiento" in textos and "Pendientes (1)" in textos
+    assert "hola" in textos and "no se encontró ningún movimiento" in textos
+    assert "Cargas que no se pudieron procesar (1)" in textos and "Pendientes" not in textos
+    leyendas = " ".join(c.value for c in at.caption)
+    assert "corregilas" in leyendas and "Se procesan solas cuando vuelva la IA" not in leyendas
     assert [b.label for b in at.button if b.label in ("Reintentar", "Descartar")] == ["Reintentar", "Descartar"]
     [b for b in at.button if b.label == "Descartar"][0].click().run()
     assert at.session_state["descartadas"] == [11]
@@ -224,3 +227,22 @@ def test_panel_cuenta_pendientes_y_fallidas():
 def test_panel_sin_fallidas_no_avisa():
     at = _panel({"pendiente": 1})
     assert not at.exception and not at.warning and at.metric[2].value == "0"
+
+
+def test_solo_pendientes_no_habla_de_fallidas():
+    at = app("lista")
+    textos = " ".join(m.value for m in at.markdown)
+    assert "Pendientes (2)" in textos and "no se pudieron procesar" not in textos
+
+
+def test_pendientes_y_fallidas_se_distinguen():
+    at = app("fallida_mixta")
+    assert not at.exception
+    textos = [m.value for m in at.markdown]
+    titulo_p = next(i for i, t in enumerate(textos) if "Pendientes (2)" in t)
+    titulo_f = next(i for i, t in enumerate(textos) if "Cargas que no se pudieron procesar (1)" in t)
+    birra = next(i for i, t in enumerate(textos) if "birra 3500" in t)
+    hola = next(i for i, t in enumerate(textos) if "hola" in t and "·" in t)
+    assert titulo_p < birra < titulo_f < hola                      # cada carga bajo su título
+    leyendas = " ".join(c.value for c in at.caption)
+    assert "Se procesan solas" in leyendas and "corregilas" in leyendas
