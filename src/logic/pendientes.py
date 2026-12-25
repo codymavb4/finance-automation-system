@@ -86,6 +86,8 @@ def motivo_seguro(error: BaseException) -> str:
         return "sin cotización del día"
     if "no devolvió resultados" in texto:
         return "la IA no devolvió resultados"
+    if "Falta el monto" in texto:
+        return "falta el monto"
     causas = {}
     for etiqueta, segmento in re.findall(rf"\b({_PROVEEDORES}/[\w.:/-]+)(?: \(intento \d\))?: ([^|]*)", texto):
         causas[etiqueta] = _causa(segmento)       # si hubo dos intentos, queda el último

@@ -46,6 +46,9 @@ def falsa(repo, cliente, texto, processor, clave_envio=None, **k):
         return ResultadoCarga(pendiente_id=41, cargado_en=CARGADO)
     if MODO == "error":
         raise RuntimeError("la IA no entendió")
+    if MODO == "sin_monto":
+        from src.logic.processor import ErrorProcesamiento, MENSAJE_SIN_MONTO
+        raise ErrorProcesamiento(MENSAJE_SIN_MONTO)
     fila = ["2026-12-18 21:00:00", "2026-12-18", "Birra", "Salidas", -3500, "2026-12", "", "", "", "", "", texto]
     return ResultadoCarga(movimientos=1, filas=[fila])
 
@@ -82,6 +85,13 @@ def test_si_no_se_guardo_nada_el_texto_vuelve_a_la_caja():
     assert not at.exception
     assert "No se guardó nada" in at.error[0].value
     assert at.text_area(key="texto_carga").value == "birra 3500"
+
+
+def test_sin_monto_no_se_guarda_y_el_texto_vuelve_a_la_caja():
+    at = guardar(app("sin_monto"), "asdf")
+    assert not at.exception and not at.success and not at.warning
+    assert "No se guardó nada: Falta el monto" in at.error[0].value
+    assert at.text_area(key="texto_carga").value == "asdf"
 
 
 def test_cada_envio_tiene_su_propia_clave():

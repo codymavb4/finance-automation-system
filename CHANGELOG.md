@@ -7,6 +7,9 @@
 - Duplicates: one `clave_envio` (uuid) per form submission stops double clicks and retries; two identical loads on purpose (two coffees) are both kept.
 - Only one process can claim a pending load, and movements, goal and status are saved in one transaction. Logs show only the load id, counts and a reason built from fixed words, never the text or amounts.
 
+### Fixed
+- A movement with amount 0 or without an amount is never saved, from the app, the bot or a pending load ("asdf" was saved as "$ 0"). The app says the amount is missing and puts the text back in the box; the bot leaves the draft untouched. The database layer also rejects it.
+
 ### Changed
 - `processor`: `ServicioNoDisponible` (AI or exchange rate unavailable, worth retrying) is now separate from `ErrorProcesamiento` (the AI answered but did not understand).
 

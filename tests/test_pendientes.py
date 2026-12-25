@@ -254,3 +254,81 @@ def test_mensajes_con_la_hora_argentina():
 def test_bot_sin_base_no_procesa_pendientes():
     import main
     assert main.procesar_cargas_pendientes(object()) == 0
+
+
+# ---------- Sin monto no se guarda nada ("asdf" se guardó como "$ 0") ----------
+def sin_monto(amount, id_=0):
+    r = gasto(id_, "Asdf")
+    r.update({"amount": amount, "categoria": "Gastos Hormiga"})
+    return r
+
+
+@pytest.mark.parametrize("amount", [0, 0.0, None, "", "asdf", "0"])
+def test_movimiento_sin_monto_no_se_guarda(amount):
+    from src.logic.processor import MENSAJE_SIN_MONTO
+    with pytest.raises(ErrorProcesamiento) as e:
+        make_processor([sin_monto(amount)], NOW).process_batch([["asdf"]])
+    assert str(e.value) == MENSAJE_SIN_MONTO
+    assert not isinstance(e.value, ServicioNoDisponible)            # no queda pendiente: la IA respondió
+
+
+def test_si_una_linea_no_tiene_monto_no_se_guarda_ninguna():
+    with pytest.raises(ErrorProcesamiento, match="Falta el monto"):
+        make_processor([gasto(0), sin_monto(0, id_=1)], NOW).process_batch([[TEXTO], ["asdf"]])
+
+
+def test_cedear_sin_monto_ni_precio_no_se_guarda():
+    from tests.test_correcciones import compra
+    r = {**compra(0, "CEDEAR", None, monto=0, moneda="ARS"), "simbolo": "AAPL", "cantidad": 10}
+    with pytest.raises(ErrorProcesamiento, match="Falta el monto"):
+        make_processor([r], NOW).process_batch([["compré 10 cedears de apple"]])
+
+
+def test_en_la_app_sin_monto_no_guarda_ni_deja_pendiente():
+    repo = RepoMemoria()
+    with pytest.raises(ErrorProcesamiento, match="Falta el monto"):
+        cargar_texto(repo, CLIENTE, "asdf", make_processor([sin_monto(0)], NOW), clave_envio="k")
+    assert repo.guardados == [] and repo.creadas == []
+
+
+def test_en_la_app_sin_monto_el_diccionario_no_anota_nada():
+    from tests.test_jerga import RepoMem, YO
+    repo = RepoMem()
+    with pytest.raises(ErrorProcesamiento):
+        cargar_texto(repo, YO, "asdf", make_processor([sin_monto(0)], NOW), modo_diccionario="sombra")
+    assert repo.filas == {} and repo.diaria == {} and repo.movimientos == []
+
+
+def test_pendiente_sin_monto_no_se_completa():
+    repo = RepoMemoria([pendiente(1, "asdf")])
+    res = pend.procesar_pendientes(repo, make_processor([sin_monto(0)], NOW), 10, log=lambda l: None)
+    assert repo.completadas == [] and repo.devueltas[0][:2] == (1, "falta el monto") and res.siguen == 1
+
+
+def test_bot_sin_monto_no_borra_el_borrador():
+    from types import SimpleNamespace
+    from src.app import FinanceApp
+    from src.data.sheets import RepositorioSheets
+    from tests.test_capa_datos import FakeHoja
+    hoja = FakeHoja(borrador=[["asdf"]])
+    repo = RepositorioSheets(gspread_client=object(), hoja_factory=lambda _: hoja)
+    with pytest.raises(ErrorProcesamiento, match="Falta el monto"):
+        FinanceApp(custom_config=SimpleNamespace(SHEET_NAME="H1"), repo=repo,
+                   cliente=Cliente(email="a@x.com", sheet_id="H1"), borrador=hoja,
+                   processor=make_processor([sin_monto(0)], NOW)).run()
+    assert hoja.escritos == [] and not hoja.limpiado
+
+
+@pytest.mark.parametrize("monto", [0, "", None, "0,00"])
+def test_la_base_tampoco_guarda_un_movimiento_sin_monto(monto):
+    from src.data.postgres import RepositorioPostgres
+
+    class Cursor:
+        llamado = False
+
+        def executemany(self, *a):
+            Cursor.llamado = True
+    fila = ["2026-12-25 18:22:59", "2026-12-25", "Asdf", "Gastos Hormiga", monto, "2026-12", "", "", "", ""]
+    with pytest.raises(ValueError, match="sin monto"):
+        RepositorioPostgres._insertar_movimientos(Cursor(), 5, [fila], "app")
+    assert not Cursor.llamado

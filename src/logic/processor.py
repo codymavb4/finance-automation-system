@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import math
 import re
 from typing import List, Any, Optional, Tuple, Dict
 from src.logic.llm_parser import LLMTransactionParser
@@ -67,6 +68,19 @@ class ServicioNoDisponible(ErrorProcesamiento):
 
 class SinCotizacion(ValueError):
     """No se consiguió la cotización del día del movimiento."""
+
+
+MENSAJE_SIN_MONTO = ("Falta el monto en uno de los movimientos (la IA no encontró ninguno). "
+                     "Escribilo con el monto, por ejemplo «súper 15000».")
+
+
+def monto_valido(valor: Any) -> bool:
+    """Un movimiento solo se guarda con monto distinto de 0 (en pesos, con signo)."""
+    try:
+        n = float(valor)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(n) and abs(n) >= 0.01
 
 
 class TransactionProcessor:
@@ -217,15 +231,20 @@ class TransactionProcessor:
             for item_id in sorted(por_item):     # en el orden en que los escribió el usuario
                 for res in por_item[item_id]:
                     try:
-                        clean_rows.append(self._build_row(
+                        fila = self._build_row(
                             res, row_dates[item_id], now,
                             hora_carga=row_dates[item_id] if row_has_ts[item_id] else None,
                             texto=items_for_llm[item_id]["texto"],
-                        ))
+                        )
                     except SinCotizacion as e:
                         raise ServicioNoDisponible(f"Sin cotización ({e}): no se guarda nada.") from e
                     except Exception as e:
                         raise ErrorProcesamiento(f"Resultado de la IA inválido ({e}): no se guarda nada.") from e
+                    # "asdf" -> la IA devolvió monto 0 y se guardaba "$ 0". Sin monto no se guarda nada
+                    # (app, bot o pendiente): el texto vuelve a la caja o queda en el borrador.
+                    if not monto_valido(fila[4]):
+                        raise ErrorProcesamiento(MENSAJE_SIN_MONTO)
+                    clean_rows.append(fila)
                 if diccionario is not None and item_id not in locales and len(por_item[item_id]) == 1:
                     diccionario.observar(item_id, por_item[item_id][0])
 
@@ -276,7 +295,10 @@ class TransactionProcessor:
 
     def _build_row(self, res: Dict[str, Any], mov_dt: datetime, now: datetime,
                    hora_carga: Optional[datetime] = None, texto: str = "") -> List[Any]:
-        raw_amount = float(res.get("amount", res.get("monto", 0.0)) or 0.0)
+        try:
+            raw_amount = float(res.get("amount", res.get("monto", 0.0)) or 0.0)
+        except (TypeError, ValueError):
+            raw_amount = 0.0   # un monto que no es número es un movimiento sin monto: no se guarda (ver monto_valido)
         tipo = res.get("tipo", "Gasto")
         categoria = res.get("categoria", "Varios")
 

@@ -215,6 +215,9 @@ class RepositorioPostgres(RepositorioDatos):
         if origen not in ORIGENES:
             raise ValueError(f"origen '{origen}' no válido. Opciones: {', '.join(ORIGENES)}.")
         parametros = [{**fila_a_parametros(f), "usuario_id": usuario_id, "origen": origen} for f in filas]
+        if any(p["monto"] is None or abs(p["monto"]) < 0.01 for p in parametros):
+            # Última barrera, venga de donde venga: un movimiento sin monto no se guarda
+            raise ValueError("Hay un movimiento sin monto (o con monto 0): no se guarda nada.")
         cur.executemany(
             "insert into movimientos (usuario_id, cargado_en, fecha_movimiento, descripcion, categoria, "
             "monto, tipo_activo, simbolo, cantidad, cotizacion, texto_original, origen) values (%(usuario_id)s, "
