@@ -46,6 +46,8 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 
 ## 🗺️ Roadmap
 
+Las fases están en el orden en que se trabajan: lo hecho arriba, lo que sigue abajo.
+
 **Fase 1 — Confiabilidad ✅**
 - [x] Configuración de claves centralizada, sin valores escritos en el código (v3.7.2)
 - [x] Fecha y cotización según el momento en que se cargó el movimiento, no el del procesamiento
@@ -56,45 +58,45 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 - [x] Verificación de email en el registro
 - [x] Migración al SDK `google-genai`
 
-**Fase 3 — Base de datos, API y app web 🔄 (en curso)**
+**Fase 2 — Base de datos, API y app web 🔄 (en curso)**
 
 El objetivo es pasar de una hoja de Google por cliente, procesada una vez por día, a una base de datos real con carga en el momento desde una app propia.
 
-> 📍 **Dónde estamos (25/12/2026):** la app web y el bot nocturno trabajan sobre la base de datos; los movimientos se cargan desde el celular y se ven al instante, CEDEARs y cripto se valúan a precio real, el diccionario de jerga aprende en modo sombra y el panel de admin quedó en pestañas. Desde el 25/12 un chequeo diario a las 21 h prueba los modelos de IA de la app y del bot. Lo que sigue está ordenado por dependencias: cada paso necesita el anterior.
+> 📍 **Dónde estamos (26/12/2026):** la app web y el bot nocturno trabajan sobre la base de datos; los movimientos se cargan desde el celular y se ven al instante, CEDEARs y cripto se valúan a precio real y el diccionario de jerga aprende en modo sombra. La IA se repara sola: un chequeo diario a las 00:17 prueba los modelos, la cadena de la app y la del bot se acomodan solas, y desde el panel de admin se ven, se cambian a mano y se vuelven atrás. Lo que sigue está ordenado por dependencias: cada paso necesita el anterior.
 
 **Hecho**
 - [x] **Base de datos y migración:** Supabase (PostgreSQL) con seguridad por fila ([`db/schema.sql`](db/schema.sql)); las hojas se migraron comparando cantidades y totales por cliente ([`scripts/migrar_a_supabase.py`](scripts/migrar_a_supabase.py))
-- [x] **Corte a la base:** la app y el bot leen y guardan en Supabase, la carga desde el celular se ve al instante y el alta de clientes es una fila, sin crear hojas
 - [x] **Activos reales:** cada CEDEAR y cripto con su símbolo y sus unidades, ventas a costo promedio y precio real por símbolo con fuente y hora (data912/BYMA, CriptoYa/CoinGecko)
-  - [ ] Pendiente: si se carga una compra sin monto ("compré 0.01 BTC"), completarlo con el precio de ese momento y avisarlo en la confirmación
+- [x] **Corte a la base:** la app y el bot leen y guardan en Supabase, la carga desde el celular se ve al instante y el alta de clientes es una fila, sin crear hojas
 - [x] **IA confiable:** tiempo máximo y reintento por llamada, cadena de modelos de respaldo (Gemini, Groq y OpenRouter) distinta para la app y el bot, y medición de cada llamada con avisos cuando un modelo empeora
 - [x] **Diccionario de jerga en modo sombra:** aprende por usuario lo que responde la IA, corrige errores de tipeo y se compara con ella sin reemplazarla. Una palabra se activa con 3 días distintos y vence a los 60 días sin uso; lo compartido entre usuarios lo aprueba el admin
 - [x] **Limpieza y panel de admin:** fuera el alta por plantilla, su Apps Script y el mantenimiento de Drive. El panel quedó en pestañas: alta, clientes (nombre y pausar o activar), salud de la IA y diccionario, sin mostrar nombres en el diccionario
+- [x] **IA que se repara sola** (tolerancia a fallos): el reemplazo se busca antes de que un modelo falle, no mientras el usuario espera, porque la beta con usuarios reales no puede perder cargas
+  - [x] Parte 1, chequeo diario (GitHub Actions, 00:17 h): prueba cada modelo de la lista con frases de respuesta conocida, con el monto exacto e incluidas frases con "lucas" y "k" para atrapar errores de ×1000. Si un modelo no responde por un error pasajero, se lo prueba una vez más al final
+  - [x] Parte 2, cadena de modelos en la base, que se acomoda sola: una para el bot y otra para la app. El modelo que falla pasa al final de la cadena, sin borrarse, y si vuelve a aprobar recupera su lugar. Cuenta como falla solo el modelo que respondió mal o que siguió sin responder después del reintento (un 429, un 5xx o una demora se vuelve a probar una vez al final del chequeo). Si hay uno fallando, se prueban hasta dos candidatos gratis por noche (Groq y OpenRouter `:free` con precio 0 confirmado) y el primero que aprueba entra en su lugar, hasta que el titular vuelva. Solo sale de la cadena el modelo que el proveedor da por inexistente dos días seguidos. Si la base no responde, la app usa `MODELOS_IA_APP` y el bot `MODELOS_IA`. El bot nocturno arranca cuando termina el chequeo, y no corre dos veces en 12 horas
+  - [x] Parte 3, en el panel de admin: la cadena de bot y de app con su último chequeo, el historial de cambios con su motivo y "Volver atrás" (deshace también los posteriores), cambios a mano (subir, bajar, sacar, devolver a su lugar, meter en la cadena, sumar candidato gratis) y los resultados de los últimos chequeos. Un cambio a mano queda fijado 7 días: una falla no lo mueve, dos noches seguidas sí. La base no deja la cadena sin un modelo activo
+  - [x] Parte 4, cargas pendientes: si fallan todos los modelos en el momento, el texto queda guardado y se procesa cuando vuelva la IA, con la hora original (misma fecha y cotización), en vez de mostrar un error
 
 **Lo que sigue, por dependencias**
-1. [ ] **IA que se repara sola** (tolerancia a fallos): el reemplazo se busca antes de que un modelo falle, no mientras el usuario espera. Va primero porque la beta con usuarios reales no puede perder cargas
-   - [x] Chequeo diario (GitHub Actions, 00:17 h): prueba cada modelo de la lista con frases de respuesta conocida, con el monto exacto e incluidas frases con "lucas" y "k" para atrapar errores de ×1000. Si un modelo no responde por un error pasajero, se lo prueba una vez más al final. Al principio solo informa
-   - [x] Cargas pendientes: si fallan todos los modelos en el momento, el texto queda guardado y se procesa cuando vuelva la IA, con la hora original (misma fecha y cotización), en vez de mostrar un error
-   - [x] Cadena de modelos en la base, que se acomoda sola: una para el bot y otra para la app. El modelo que falla pasa al final de la cadena, sin borrarse, y si vuelve a aprobar recupera su lugar. Cuenta como falla solo el modelo que respondió mal o que siguió sin responder después del reintento (un 429, un 5xx o una demora se vuelve a probar una vez al final del chequeo). Si hay uno fallando, se prueban hasta dos candidatos gratis por noche (Groq y OpenRouter `:free` con precio 0 confirmado) y el primero que aprueba entra en su lugar, hasta que el titular vuelva. Solo sale de la cadena el modelo que el proveedor da por inexistente dos días seguidos. Si la base no responde, la app usa `MODELOS_IA_APP` y el bot `MODELOS_IA`. El bot nocturno arranca cuando termina el chequeo, y no corre dos veces en 12 horas
-   - [x] En el panel de admin: la cadena de bot y de app con su último chequeo, el historial de cambios con su motivo y "Volver atrás" (deshace también los posteriores), cambios a mano (subir, bajar, sacar, devolver a su lugar, meter en la cadena, sumar candidato gratis) y los resultados de los últimos chequeos. Un cambio a mano queda fijado 7 días: una falla no lo mueve, dos noches seguidas sí. La base no deja la cadena sin un modelo activo
-2. [ ] **API con FastAPI y seguridad por fila:** cada movimiento se procesa y se guarda al instante, con la cotización de ese momento, y el acceso a la base pasa a un rol limitado que respeta la seguridad por fila
-3. [ ] **Editar y borrar movimientos** desde la app (y que el diccionario deje de aprender de lo que el usuario corrigió)
+1. [ ] **API con FastAPI y seguridad por fila:** cada movimiento se procesa y se guarda al instante, con la cotización de ese momento, y el acceso a la base pasa a un rol limitado que respeta la seguridad por fila
+   - [ ] Si se carga una compra sin monto ("compré 0.01 BTC"), completarlo con el precio de ese momento y avisarlo en la confirmación
+2. [ ] **Editar y borrar movimientos** desde la app (y que el diccionario deje de aprender de lo que el usuario corrigió)
    - [ ] En el Historial, mostrar el texto original que escribió el usuario cuando difiere de la descripción (por ejemplo, si la IA corrigió un error de tipeo)
-4. [ ] **Reemplazar el borrador de Google Sheets y sacar Google** (Firebase Auth se queda)
+3. [ ] **Reemplazar el borrador de Google Sheets y sacar Google** (Firebase Auth se queda)
    - [ ] El bot nocturno deja de leer el borrador de cada hoja: la carga pasa a la app y a la API
    - [ ] Apps Script de la marca de hora en el borrador, opción de guardar los datos en Sheets y Registro de Clientes en una hoja
    - [ ] Scripts de migración y de plantilla, que se usaron una sola vez, y las librerías que no se usan (`gspread`, `google-api-python-client`, `firebase-admin`, `matplotlib`, `altair`)
    - [ ] Cuenta de servicio de Google y su clave en GitHub Actions (de Streamlit ya se sacó)
    - [ ] Las hojas de los clientes, el Registro de Clientes y la Plantilla Maestra quedan como respaldo de solo lectura y después se archivan
-5. [ ] **App web en React y beta**
+4. [ ] **App web en React y beta**
    - [ ] Pensada primero para el celular: carga tipo chat, dashboard con gráficos nuevos, historial con filtros y exportación a CSV o Excel, patrimonio, metas y panel de admin
    - [ ] Feedback de beta testers: "¿Te está gustando?", bandeja de sugerencias y errores, botón "No es lo que quise decir" en cada movimiento y aviso cuando se implementa una sugerencia
    - [ ] Publicación de la API y de la app nueva
-6. [ ] **Activar el diccionario de jerga** (deja el modo sombra: lo conocido se resuelve sin llamar a la IA)
+5. [ ] **Activar el diccionario de jerga** (deja el modo sombra: lo conocido se resuelve sin llamar a la IA)
    - [ ] Resolver sin IA las palabras de gastos hormiga dentro de su tope de monto (hoy quedan en "Depende del monto" y van siempre a la IA)
    - [ ] Con el uso real de la beta, automatizar lo que hoy decide el admin (por ejemplo, los conflictos en los que la IA repite siempre la misma respuesta)
 
-**Fase 2 — Mostrarlo y beta pública** *(después de la Fase 3)*
+**Fase 3 — Mostrarlo y beta pública**
 - [ ] Cuenta demo con datos ficticios, capturas y GIF en este README
 - [ ] Campaña de lanzamiento de la beta: quien quiera usarla escribe por privado y se le da el alta (son los testers reales)
 
@@ -106,7 +108,7 @@ El objetivo es pasar de una hoja de Google por cliente, procesada una vez por d�
 - [ ] Consejos descriptivos con su cálculo a la vista ("este mes gastaste 30 % más en delivery"). Nunca recomendaciones de inversión.
 
 **Fase 5 — Más formas de cargar movimientos**
-- [ ] WhatsApp: mandás un mensaje o un audio y queda registrado, en la billetera que corresponda (usa la API de la Fase 3)
+- [ ] WhatsApp: mandás un mensaje o un audio y queda registrado, en la billetera que corresponda (usa la API de la Fase 2)
 - [ ] Importar cualquier Excel, CSV o resumen del banco: la IA lo entiende y lo categoriza, y el usuario revisa una vista previa antes de guardar
 
 *Las Fases 4 y 5 pueden cambiar de orden según lo que pidan los testers. Las billeteras van antes de WhatsApp porque los mensajes ya traen el dato ("pagué con MP").*
@@ -121,7 +123,7 @@ Cada función nueva tiene que sumar a alguno de los tres pilares de EconoTotal: 
 2. `python scripts/migrar_registro_clientes.py <ID_REGISTRO> --hoja <ID_HOJA_EXTRA>` prepara la pestaña e importa los clientes actuales.
 3. Poné `CLIENTS_REGISTRY_ID` en `secrets.toml`, Streamlit Cloud y como secret de GitHub.
 
-**Alta de clientes.** En el Panel de Admin se cargan nombre y email. Con `DATA_BACKEND=postgres` el cliente queda activo en la base, sin hoja de Google, y carga sus movimientos desde la app. Antes el alta copiaba una Plantilla Maestra con un Apps Script; se sacó en la Fase 3.
+**Alta de clientes.** En el Panel de Admin se cargan nombre y email. Con `DATA_BACKEND=postgres` el cliente queda activo en la base, sin hoja de Google, y carga sus movimientos desde la app. Antes el alta copiaba una Plantilla Maestra con un Apps Script; se sacó en la Fase 2.
 
 ## 🔐 Contenido privado
 
