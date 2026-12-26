@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased] - Phase 2: FastAPI, read endpoints (renumbered: was Phase 3)
+### Added
+- `src/api/`: FastAPI app with `GET /salud`, `/yo`, `/movimientos` (date, category and type filters, keyset pages), `/movimientos/{id}`, `/metas/actual` and `/patrimonio` (holdings at real prices, reusing `patrimonio.py`). Run with `uvicorn src.api.main:app`; docs at `/docs`.
+- Firebase ID token verification (`src/api/auth.py`): Google's public keys (cached as Google says), RS256 signature, project audience and issuer, expiry and verified email. The token is never printed.
+- `usuarios.firebase_uid`: linked by verified email on the first API call, then used to identify the user. An email already linked to another uid, an unknown account or a paused one gets 403.
+- `RepositorioPostgres.como_usuario(id)`: every transaction runs as the limited role `econo_app` with `app.usuario_id`, so row level security only lets the API see that user's rows. System tables (prices, AI calls, model chain) stay on the normal connection. Optional connection pool (`psycopg_pool`) for the API.
+- `db/migraciones/12_api.sql`: `movimientos.precio_fuente`, `precio_cotizado_en` and `editado_en`; `jerga` policies for the API (read own and shared, write own only).
+- `requirements-api.txt` (FastAPI, uvicorn, psycopg-pool, PyJWT) and `scripts/probar_api.py` to try the local API with a real login.
+
 ## [Unreleased] - Phase 3: model chain panel (self-healing AI, part 3)
 ### Added
 - Admin panel, AI health tab: the bot and app chains (place, state, who each substitute replaces, last check, pin), candidates and removed models, the change history with "Volver atrás", manual changes (move up or down, remove, put back in its place, add to the chain, add a free candidate) and the last 7 days of check results.

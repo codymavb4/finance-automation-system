@@ -167,6 +167,14 @@ class CambioModelo:
     revertido_por: Optional[int] = None
 
 
+class UsuarioNoHabilitado(Exception):
+    """El token es válido pero esa cuenta no puede usar la API (no está dada de alta, pausada o con otro uid)."""
+
+    def __init__(self, motivo: str):
+        super().__init__(motivo)
+        self.motivo = motivo
+
+
 class CadenaCambio(Exception):
     """La cadena cambió mientras se miraba (otro cambio o el chequeo): no se guarda nada."""
 

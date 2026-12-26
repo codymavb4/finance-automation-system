@@ -670,3 +670,86 @@ def test_el_chequeo_recalcula_con_la_tabla_bloqueada(repo):
                             recalcular=lambda frescas: cadena_ia.aplicar_resultados(frescas, rs, ahora)[:2])
     filas = {f.modelo: f.estado for f in repo.modelos_ia() if f.modo == "bot"}
     assert filas["gemini/b"] == "fuera" and filas["openrouter/c:free"] == "fallando"   # no pisó el cambio a mano
+
+
+# ---------- API (migración 12): usuario por Firebase y seguridad por fila ----------
+def _dos_usuarios(repo):
+    with repo._tx() as cur:
+        ids = []
+        for letra in ("a", "b"):
+            cur.execute("insert into usuarios (email, nombre, estado) values (%s, %s, 'activo') returning id",
+                        (f"api-{letra}@prueba.invalid", letra.upper()))
+            ids.append(cur.fetchone()["id"])
+        for u, fecha, monto in ((ids[0], "2026-12-20", -15000), (ids[0], "2026-12-21", 400000), (ids[1], "2026-12-20", -99)):
+            cur.execute("insert into movimientos (usuario_id, cargado_en, fecha_movimiento, descripcion, categoria, "
+                        "monto, origen) values (%s, now(), %s, 'x', 'Varios', %s, 'app')", (u, fecha, monto))
+        cur.execute("insert into metas (usuario_id, nombre, monto_objetivo) values (%s, 'Auto', 1000)", (ids[0],))
+    return ids
+
+
+@db
+def test_como_usuario_solo_ve_y_lee_lo_propio(repo):
+    a, b = _dos_usuarios(repo)
+    va, vb = repo.como_usuario(a), repo.como_usuario(b)
+    assert [m["monto"] for m in va.movimientos_api()] == [400000, -15000]       # lo último primero
+    assert [m["monto"] for m in vb.movimientos_api()] == [-99]
+    de_b = vb.movimientos_api()[0]["id"]
+    assert va.movimiento_api(de_b) is None and vb.movimiento_api(de_b)["id"] == de_b
+    assert va.yo()["id"] == a and vb.yo()["id"] == b
+    assert va.meta_api()["nombre"] == "Auto" and vb.meta_api() is None
+    assert [m["monto"] for m in va.movimientos_api(tipo="gasto")] == [-15000]
+    primero = va.movimientos_api(limite=1)[0]
+    siguiente = va.movimientos_api(despues_de=(primero["fecha_movimiento"], primero["id"]))
+    assert [m["monto"] for m in siguiente] == [-15000]
+    # Afuera de la vista se vuelve a postgres: el sistema ve los de los dos
+    with repo._tx() as cur:
+        cur.execute("select current_user as rol, count(*) as n from movimientos where usuario_id in (%s, %s)", (a, b))
+        assert dict(cur.fetchone()) == {"rol": "postgres", "n": 3}
+
+
+@db
+def test_como_usuario_no_toca_tablas_del_sistema_ni_lo_ajeno(repo):
+    import psycopg
+    a, b = _dos_usuarios(repo)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with repo.como_usuario(a)._tx() as cur:
+            cur.execute("select count(*) from precios")
+    with repo.como_usuario(a)._tx() as cur:
+        cur.execute("update movimientos set descripcion = 'y' where usuario_id = %s", (b,))
+        assert cur.rowcount == 0
+    with pytest.raises(RuntimeError, match="como_usuario"):
+        repo.movimientos_api()                                                   # sin usuario no se lee nada
+    with pytest.raises(ValueError):
+        repo.como_usuario(0)
+
+
+@db
+def test_usuario_de_firebase_vincula_una_vez_por_email(repo):
+    from src.data.base import UsuarioNoHabilitado
+    a, b = _dos_usuarios(repo)
+    assert repo.usuario_de_firebase("uid-prueba-a", "API-A@prueba.invalid").id == a     # vincula por email
+    assert repo.usuario_de_firebase("uid-prueba-a", "otro@prueba.invalid").id == a      # después, por uid
+    with pytest.raises(UsuarioNoHabilitado, match="otra cuenta de Firebase"):
+        repo.usuario_de_firebase("uid-recreado", "api-a@prueba.invalid")
+    with pytest.raises(UsuarioNoHabilitado, match="no está dado de alta"):
+        repo.usuario_de_firebase("uid-nadie", "nadie@prueba.invalid")
+    repo.actualizar_cliente(b, "B", "pausado")
+    with pytest.raises(UsuarioNoHabilitado, match="cuenta pausado"):
+        repo.usuario_de_firebase("uid-prueba-b", "api-b@prueba.invalid")
+
+
+@db
+def test_la_api_contra_la_base_no_mezcla_usuarios(repo):
+    from fastapi.testclient import TestClient
+
+    from src.api.main import crear_app
+    from tests.test_api import con, token, verificador
+    a, b = _dos_usuarios(repo)
+    cliente = TestClient(crear_app(repo=repo, verificador=verificador()))
+    ra = cliente.get("/movimientos", headers=con(token(sub="uid-api-a", email="api-a@prueba.invalid"))).json()
+    rb = cliente.get("/movimientos", headers=con(token(sub="uid-api-b", email="api-b@prueba.invalid"))).json()
+    assert [m["monto"] for m in ra["movimientos"]] == [400000, -15000]
+    assert [m["monto"] for m in rb["movimientos"]] == [-99]
+    assert cliente.get(f"/movimientos/{rb['movimientos'][0]['id']}",
+                       headers=con(token(sub="uid-api-a", email="api-a@prueba.invalid"))).status_code == 404
+    assert cliente.get("/salud").json()["estado"] == "ok"

@@ -2,13 +2,20 @@
 Versión PostgreSQL (Supabase) de la capa de datos. Tablas: db/schema.sql.
 
 Se conecta con DATABASE_URL como `postgres` (el bot, el dashboard y el admin
-ven todo, igual que hoy la Service Account con las hojas). El rol limitado
-`econo_app` con seguridad por fila lo va a usar la API del Paso 5.
+ven todo, igual que hoy la Service Account con las hojas).
+
+La API usa además `como_usuario(id)`: una vista del repositorio en la que cada
+transacción entra con el rol limitado `econo_app` y `app.usuario_id`, así la
+seguridad por fila de la base solo deja ver y cambiar las filas de ese usuario.
+Sirve solo para las tablas con datos de usuario (movimientos, metas,
+cargas_pendientes, usuarios, jerga); las del sistema (precios, llamadas_ia,
+modelos_ia) van por el repositorio normal.
 
 Los movimientos se devuelven con el MISMO formato que la hoja
 (claves de COLUMNAS_MOVIMIENTO, valores como texto) para que el dashboard
 funcione igual con cualquiera de las dos versiones.
 """
+import copy
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
@@ -17,7 +24,7 @@ from typing import Any, Dict, Iterator, List, Optional
 import pytz
 
 from src.data.base import (COLUMNAS_FILA, CambioModelo, CargaPendiente, Cliente, FilaModelo, LimitePendientes, Meta, PendienteYaTomada,
-                           RepositorioDatos, numero_de_celda)
+                           RepositorioDatos, UsuarioNoHabilitado, numero_de_celda)
 
 TZ = pytz.timezone("America/Argentina/Buenos_Aires")
 ORIGENES = ("migracion", "bot", "app", "api")
@@ -112,18 +119,29 @@ class RepositorioPostgres(RepositorioDatos):
     soporta_pendientes = True
     soporta_modelos_ia = True
 
-    def __init__(self, dsn: Optional[str] = None, conexion=None, **_ignorados):
+    def __init__(self, dsn: Optional[str] = None, conexion=None, pool=None, **_ignorados):
         """
         dsn:      DATABASE_URL (por defecto, la de secrets/.env)
         conexion: conexión ya abierta (tests): se usa sin cerrarla ni confirmarla
+        pool:     psycopg_pool.ConnectionPool (la API): cada transacción toma una conexión y la devuelve
         """
-        if conexion is None and not dsn:
+        self._usuario_id: Optional[int] = None
+        self._pool = pool
+        if conexion is None and pool is None and not dsn:
             from src.services.secrets_helper import get_setting
             dsn = get_setting("DATABASE_URL")
             if not dsn:
                 raise ValueError("Falta DATABASE_URL (conexión a Supabase) en secrets o en el .env.")
         self._dsn = dsn
         self._conexion = conexion
+
+    def como_usuario(self, usuario_id: int) -> "RepositorioPostgres":
+        """El mismo repositorio, pero cada transacción entra como econo_app en nombre de ese usuario."""
+        if not isinstance(usuario_id, int) or isinstance(usuario_id, bool) or usuario_id <= 0:
+            raise ValueError("Usuario inválido.")
+        vista = copy.copy(self)
+        vista._usuario_id = usuario_id
+        return vista
 
     @contextmanager
     def _tx(self) -> Iterator[Any]:
@@ -133,11 +151,39 @@ class RepositorioPostgres(RepositorioDatos):
         if self._conexion is not None:
             with self._conexion.transaction():
                 with self._conexion.cursor(row_factory=dict_row) as cur:
+                    self._entrar_como_usuario(cur)
+                    yield cur
+                    # Adentro de una transacción ajena (tests) el SET LOCAL duraría hasta el final de
+                    # esa transacción: se vuelve a postgres a mano. Si hubo un error, el rollback lo deshace solo.
+                    self._salir_del_usuario(cur)
+            return
+        if self._pool is not None:
+            with self._pool.connection() as conn:       # transacción propia: commit al salir, rollback si falla
+                with conn.cursor(row_factory=dict_row) as cur:
+                    self._entrar_como_usuario(cur)
                     yield cur
             return
         with psycopg.connect(self._dsn, connect_timeout=20) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
+                self._entrar_como_usuario(cur)
                 yield cur
+
+    def _entrar_como_usuario(self, cur) -> None:
+        if self._usuario_id is None:
+            return
+        cur.execute("set local role econo_app")
+        cur.execute("select set_config('app.usuario_id', %s, true)", (str(self._usuario_id),))
+
+    def _salir_del_usuario(self, cur) -> None:
+        if self._usuario_id is None:
+            return
+        cur.execute("reset role")
+        cur.execute("select set_config('app.usuario_id', '', true)")
+
+    def esta_viva(self) -> bool:
+        with self._tx() as cur:
+            cur.execute("select 1 as ok")
+            return cur.fetchone()["ok"] == 1
 
     @staticmethod
     def _id(cliente: Cliente) -> int:
@@ -195,6 +241,89 @@ class RepositorioPostgres(RepositorioDatos):
             cur.execute("update usuarios set nombre = %s, estado = %s where id = %s", (nombre, estado, cliente_id))
             if cur.rowcount != 1:
                 raise ValueError(f"No existe el cliente {cliente_id}.")
+
+    # ---------- API: quién es el usuario (conexión de sistema) ----------
+    def usuario_de_firebase(self, uid: str, email: str) -> Cliente:
+        """
+        Usuario de la base para un token de Firebase ya verificado (email verificado).
+        1. Por firebase_uid.  2. Si nadie lo tiene: por email, con firebase_uid vacío, y se lo vincula una vez.
+        Un email que ya tiene otro uid (cuenta de Firebase recreada) no entra: lo resuelve el admin.
+        """
+        uid, email = (uid or "").strip(), (email or "").strip().lower()
+        if not uid or not email:
+            raise UsuarioNoHabilitado("token sin usuario o sin email")
+        with self._tx() as cur:
+            cur.execute("select id, email, nombre, estado, sheet_id, firebase_uid from usuarios "
+                        "where firebase_uid = %s", (uid,))
+            r = cur.fetchone()
+            if r is None:
+                cur.execute("select id, email, nombre, estado, sheet_id, firebase_uid from usuarios "
+                            "where email = %s for update", (email,))
+                r = cur.fetchone()
+                if r is None:
+                    raise UsuarioNoHabilitado("no está dado de alta")
+                if r["firebase_uid"] is not None:
+                    raise UsuarioNoHabilitado("el email ya está vinculado a otra cuenta de Firebase")
+                cur.execute("update usuarios set firebase_uid = %s where id = %s", (uid, r["id"]))
+        if r["estado"] != "activo":
+            raise UsuarioNoHabilitado(f"cuenta {r['estado']}")
+        return self._a_cliente(r)
+
+    # ---------- API: datos del usuario (solo con como_usuario) ----------
+    CAMPOS_API = ("id, cargado_en, fecha_movimiento, descripcion, categoria, monto, tipo_activo, simbolo, cantidad, "
+                  "cotizacion, texto_original, origen, precio_fuente, precio_cotizado_en, editado_en")
+    TIPOS_API = {"gasto": "monto < 0 and tipo_activo is null",
+                 "ingreso": "monto > 0 and tipo_activo is null",
+                 "inversion": "tipo_activo is not null"}
+
+    def _solo_usuario(self) -> int:
+        if self._usuario_id is None:
+            raise RuntimeError("Esto es solo para la API: usá como_usuario(id).")
+        return self._usuario_id
+
+    def yo(self) -> Optional[Dict[str, Any]]:
+        self._solo_usuario()
+        with self._tx() as cur:
+            cur.execute("select id, nombre, email, estado, fecha_alta from usuarios")   # RLS: solo el propio
+            return cur.fetchone()
+
+    def movimientos_api(self, desde: Optional[date] = None, hasta: Optional[date] = None,
+                        categoria: Optional[str] = None, tipo: Optional[str] = None, limite: int = 50,
+                        despues_de: Optional[tuple] = None) -> List[Dict[str, Any]]:
+        """Lo último primero (fecha y después id). despues_de=(fecha, id) del último de la página anterior."""
+        self._solo_usuario()
+        condiciones, parametros = [], []
+        if desde:
+            condiciones.append("fecha_movimiento >= %s"); parametros.append(desde)
+        if hasta:
+            condiciones.append("fecha_movimiento <= %s"); parametros.append(hasta)
+        if categoria:
+            condiciones.append("categoria = %s"); parametros.append(categoria)
+        if tipo:
+            if tipo not in self.TIPOS_API:
+                raise ValueError(f"tipo inválido: {tipo}")
+            condiciones.append(self.TIPOS_API[tipo])
+        if despues_de:
+            condiciones.append("(fecha_movimiento, id) < (%s, %s)"); parametros += list(despues_de)
+        donde = (" where " + " and ".join(condiciones)) if condiciones else ""
+        with self._tx() as cur:   # RLS: solo los del usuario; no hace falta filtrar por usuario_id
+            cur.execute(f"select {self.CAMPOS_API} from movimientos{donde} "
+                        "order by fecha_movimiento desc, id desc limit %s", parametros + [limite])
+            return [dict(r) for r in cur.fetchall()]
+
+    def movimiento_api(self, movimiento_id: int) -> Optional[Dict[str, Any]]:
+        self._solo_usuario()
+        with self._tx() as cur:
+            cur.execute(f"select {self.CAMPOS_API} from movimientos where id = %s", (movimiento_id,))
+            r = cur.fetchone()
+            return dict(r) if r else None
+
+    def meta_api(self) -> Optional[Dict[str, Any]]:
+        self._solo_usuario()
+        with self._tx() as cur:
+            cur.execute("select nombre, monto_objetivo, fecha_objetivo, creada_en from metas where activa")
+            r = cur.fetchone()
+            return dict(r) if r else None
 
     # ---------- Movimientos ----------
     def leer_movimientos(self, cliente: Cliente) -> List[Dict[str, Any]]:

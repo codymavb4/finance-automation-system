@@ -1,0 +1,7 @@
+# API (FastAPI). Aparte de requirements.txt para no cargar Streamlit Cloud.
+#   .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-api.txt
+fastapi>=0.168
+uvicorn>=0.55
+psycopg-pool>=3.3
+PyJWT[crypto]>=2.15
+httpx>=0.28   # TestClient de los tests
