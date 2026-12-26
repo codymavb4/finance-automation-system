@@ -510,3 +510,61 @@ def test_4b_conteo_y_limpieza(repo):
     with repo._tx() as cur:
         cur.execute("select id from cargas_pendientes where id = any(%s)", ([vieja, descartada, abierta],))
         assert [r["id"] for r in cur.fetchall()] == [abierta]                   # la abierta nunca se borra
+
+
+# ---------- Cadena de modelos de IA (parte 2) ----------
+@db
+def test_cadena_de_modelos_se_guarda_y_se_acomoda_en_la_base(repo):
+    from datetime import timezone
+    from src.logic import cadena_ia
+    from src.logic.chequeo_ia import Resultado
+    glm, gemini, groq, c20 = "openrouter/z-ai/glm-5.3:free", "gemini/gemini-3.8-flash", "groq/openai/gpt-oss-120b", \
+        cadena_ia.CANDIDATOS[0]
+    with repo._tx() as cur:
+        cur.execute("delete from modelos_ia")                       # se deshace al terminar
+    assert repo.cadena_modelos_ia("bot") == [] and repo.modelos_ia() == []
+    ahora = datetime(2026, 12, 27, 3, 30, tzinfo=timezone.utc)
+    filas, cambios = cadena_ia.semilla("bot", [glm, gemini, groq], "MODELOS_IA")
+    filas = cadena_ia.agregar_candidatos(filas, ["bot"])
+    repo.guardar_chequeo_ia("1", filas, [], cambios)
+    assert repo.cadena_modelos_ia("bot") == [glm, gemini, groq]
+
+    # GLM falla y entra el candidato en su lugar (mismo lugar que el que falla: no choca con el índice)
+    malo = Resultado(glm, "bot", error="HTTP 429", reintentado=True)
+    buenos = [Resultado(gemini, "bot", aciertos=8), Resultado(groq, "bot", aciertos=8)]
+    filas, cambios, nec = cadena_ia.aplicar_resultados(repo.modelos_ia(), [malo, *buenos], ahora)
+    nuevo = Resultado(c20, "bot", aciertos=8, segundos=3.2)
+    filas, entradas = cadena_ia.colocar_candidatos(filas, "bot", nec["bot"], [nuevo], ahora)
+    repo.guardar_chequeo_ia("2", filas, [cadena_ia.fila_chequeo(r) for r in [malo, *buenos, nuevo]], cambios + entradas)
+    assert repo.cadena_modelos_ia("bot") == [c20, gemini, groq, glm]
+
+    # GLM vuelve: recupera su lugar y el suplente vuelve a candidato (se guardan en el orden correcto)
+    filas, cambios, _ = cadena_ia.aplicar_resultados(
+        repo.modelos_ia(), [Resultado(m, "bot", aciertos=8) for m in (c20, gemini, groq, glm)], ahora)
+    repo.guardar_chequeo_ia("3", filas, [], cambios)
+    assert repo.cadena_modelos_ia("bot") == [glm, gemini, groq]
+    suplente = next(f for f in repo.modelos_ia() if f.modelo == c20)
+    assert (suplente.estado, suplente.posicion, suplente.reemplaza) == ("candidato", None, None)
+
+    with repo._tx() as cur:
+        cur.execute("select corrida, accion, modelo, reemplaza from cambios_modelos_ia where corrida in ('2', '3') "
+                    "order by id")
+        assert [tuple(r.values()) for r in cur.fetchall()] == [
+            ("2", "al_final", glm, None), ("2", "entra", c20, glm), ("3", "vuelve", glm, None), ("3", "sale", c20, glm)]
+        cur.execute("select modelo, aprobado, causa, mediana_ms, reintentado from chequeos_ia where corrida = '2' "
+                    "order by id")
+        filas_chequeo = [tuple(r.values()) for r in cur.fetchall()]
+    assert filas_chequeo[0] == (glm, False, "HTTP 429", None, True) and filas_chequeo[-1] == (c20, True, "aprobó 8/8", 3200, False)
+
+
+@db
+def test_guardar_chequeo_borra_los_de_mas_de_90_dias(repo):
+    with repo._tx() as cur:
+        cur.execute("insert into chequeos_ia (creado_en, modo, modelo, aprobado, aciertos, total) values "
+                    "(now() - interval '91 days', 'bot', 'groq/x', true, 8, 8), (now(), 'bot', 'groq/y', true, 8, 8) "
+                    "returning id")
+        viejo, nuevo = [r["id"] for r in cur.fetchall()]
+    repo.guardar_chequeo_ia(None, [], [], [])
+    with repo._tx() as cur:
+        cur.execute("select id from chequeos_ia where id = any(%s)", ([viejo, nuevo],))
+        assert [r["id"] for r in cur.fetchall()] == [nuevo]

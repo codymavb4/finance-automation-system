@@ -131,6 +131,32 @@ class LimitePendientes(Exception):
     """El usuario ya tiene el máximo de cargas abiertas (pendientes, en proceso o fallidas)."""
 
 
+@dataclass
+class FilaModelo:
+    """Un modelo de IA en la cadena de un modo (tabla modelos_ia). Ver src/logic/cadena_ia.py."""
+    modo: str                          # "bot" o "app"
+    modelo: str                        # "proveedor/modelo"
+    estado: str = "activo"             # activo, fallando, candidato, fuera
+    posicion: Optional[int] = None     # su lugar en la cadena (activo o fallando)
+    reemplaza: Optional[str] = None    # si es suplente: el modelo cuyo lugar ocupa
+    origen: str = "manual"             # semilla, manual, candidato
+    fallas_seguidas: int = 0
+    ultimo_chequeo: Optional[datetime] = None
+    ultimo_resultado: Optional[str] = None
+
+
+@dataclass
+class CambioModelo:
+    """Un cambio de la cadena (tabla cambios_modelos_ia), para el panel y para volver atrás."""
+    modo: str
+    modelo: str
+    accion: str                        # semilla, al_final, vuelve, entra, sale, manual, volver_atras
+    motivo: str
+    lista_antes: str
+    lista_despues: str
+    reemplaza: Optional[str] = None
+
+
 class RepositorioDatos(ABC):
     """Lo que la app necesita de la capa de datos. Cada versión lo implementa igual."""
 
@@ -271,6 +297,22 @@ class RepositorioDatos(ABC):
     def limpiar_pendientes(self, dias: int = 30) -> int:
         """Borra las procesadas y descartadas sin cambios hace más de `dias`. Devuelve cuántas borró."""
         return 0
+
+    # ---------- Cadena de modelos de IA (IA que se repara sola, parte 2): solo con la base ----------
+    soporta_modelos_ia = False
+
+    def cadena_modelos_ia(self, modo: str) -> List[str]:
+        """La cadena en orden: activos por lugar, después los que están fallando. [] si no hay."""
+        return []
+
+    def modelos_ia(self) -> List[FilaModelo]:
+        """Todas las filas de modelos_ia (los dos modos, también candidatos y fuera)."""
+        return []
+
+    def guardar_chequeo_ia(self, corrida: Optional[str], filas: List[FilaModelo], chequeos: List[Dict[str, Any]],
+                           cambios: List[CambioModelo], dias_chequeos: int = 90) -> None:
+        """En UNA transacción: la cadena nueva, el resultado de cada modelo y los cambios."""
+        raise NotImplementedError("La cadena de modelos necesita DATA_BACKEND=postgres.")
 
     def completar_pendiente(self, pendiente: CargaPendiente, filas: List[List[Any]], meta: Optional[Meta]) -> None:
         """En UNA transacción: guarda movimientos y meta y la marca procesada. PendienteYaTomada si ya no es suya."""

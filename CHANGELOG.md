@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased] - Phase 3: self-healing model chain (self-healing AI, part 2)
+### Added
+- The model chain lives in the database (`db/migraciones/10_modelos_ia.sql`: `modelos_ia`, `chequeos_ia`, `cambios_modelos_ia`), one for the bot and one for the app. The daily check maintains it: a model that fails (wrong answer, or no answer after the retry) moves to the end of the chain without being deleted, and gets its place back when it passes again.
+- Free replacement candidates (Groq, and OpenRouter `:free` with a confirmed price of 0): when a model is failing, up to 2 per mode per night are tested and the first one that passes takes its place until it recovers. A model the provider reports as nonexistent two days in a row leaves the chain.
+- `scripts/modelos_gratis.py` lists the free models available today in Groq and OpenRouter.
+- Every check result and every chain change (with reason, list before and after, and the GitHub run id) is recorded for the admin panel (part 3).
+
+### Changed
+- The app and the bot read their chain from the database (cached for 10 minutes in the app). If the database does not answer, the app uses `MODELOS_IA_APP` (or `MODELOS_IA` if it is empty) and the bot uses `MODELOS_IA`.
+- The nightly bot starts when the check finishes (`workflow_run`) instead of at a fixed time, with a fallback schedule at 06:43 (Argentina). In both automatic triggers it does not run if it already ran automatically in the last 20 hours. The check runs at 00:17 (Argentina). The bot no longer runs on pushes to `develop`.
+
 ## [Unreleased] - Phase 3: pending loads, retries and failures (self-healing AI, part 4b)
 ### Added
 - The app retries a user's pending loads 5 min, 30 min and 2 h after they were saved, at most 3 per visit, once per session and only after the dashboard is shown.

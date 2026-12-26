@@ -1,19 +1,28 @@
 """
-Chequeo diario de los modelos de IA (solo informa). Lo corre .github/workflows/chequeo_ia.yml.
+Chequeo diario de los modelos de IA. Lo corre .github/workflows/chequeo_ia.yml; al terminar arranca el bot.
 
-    python scripts/chequeo_ia.py              # lista del bot (MODELOS_IA) y, si está, la de la app (MODELOS_IA_APP)
+    python scripts/chequeo_ia.py              # cadena del bot y de la app
     python scripts/chequeo_ia.py --modo app   # solo una
 
+Con la base (DATABASE_URL), la cadena vive en la tabla modelos_ia y el chequeo la acomoda
+(src/logic/cadena_ia.py): el que falla va al final, el que vuelve a aprobar recupera su lugar y,
+si hace falta, entra un candidato gratis. La primera vez la cadena sale de MODELOS_IA y
+MODELOS_IA_APP. Sin la base, solo informa sobre esas dos variables (como antes).
+
 Sale con error (GitHub marca el job en rojo y avisa por mail) si en alguna lista no aprobó
-ningún modelo. Si solo falla alguno, avisa sin cortar. Los que no respondieron por un error
-pasajero (429, 5xx o demora) se vuelven a probar una vez al final, después de esperar 2 minutos.
+ningún modelo o si no se pudo guardar la cadena. Si solo falla alguno, avisa sin cortar. Los que
+no respondieron por un error pasajero (429, 5xx o demora) se vuelven a probar una vez al final,
+después de esperar 2 minutos.
 """
 import argparse
 import os
 import sys
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+from src.logic import cadena_ia  # noqa: E402
+from src.logic.candidatos_ia import URL_MODELOS, es_candidato_permitido  # noqa: E402
 from src.logic.chequeo_ia import (chequear_modelo, fragmentos_privados, listas_sin_aprobados,  # noqa: E402
                                   reintentar_pasajeros, resumen_markdown)
 from src.logic.llm_parser import LLMTransactionParser  # noqa: E402
@@ -28,7 +37,56 @@ AVISO_SIN_LISTA_APP = ("La lista de la app llegó vacía: MODELOS_IA_APP no est�
                        "No se chequeó el modo app.")
 
 
-def main(argv=None) -> int:
+_AUTO = object()
+ACCIONES = {"semilla": "entra", "al_final": "pasa al final", "vuelve": "vuelve a su lugar",
+            "entra": "entra", "sale": "sale de la cadena"}
+
+
+def repositorio():
+    """La base, si está DATABASE_URL. Sin ella el chequeo solo informa."""
+    if not get_setting("DATABASE_URL"):
+        return None
+    try:
+        from src.data.postgres import RepositorioPostgres
+        return RepositorioPostgres()
+    except Exception as e:
+        print(f"[WARN] Sin conexión a la base ({type(e).__name__}): el chequeo solo informa.")
+        return None
+
+
+def precios_openrouter():
+    """id -> datos del modelo, de la lista pública de OpenRouter. None si no responde (y entonces
+    ningún candidato de OpenRouter se prueba: sin precio confirmado no entra)."""
+    import requests
+    try:
+        r = requests.get(URL_MODELOS["openrouter"], timeout=20)
+        r.raise_for_status()
+        return {m.get("id"): m for m in r.json().get("data") or []}
+    except Exception as e:
+        print(f"[WARN] No se pudo leer la lista de precios de OpenRouter ({type(e).__name__}): "
+              "no se prueban sus candidatos.")
+        return None
+
+
+def permitido_con(leer_precios):
+    memoria = {}
+
+    def permitido(modelo: str) -> bool:
+        if modelo.startswith("openrouter/"):
+            if "precios" not in memoria:
+                memoria["precios"] = leer_precios()
+            precios = memoria["precios"]
+            info = None if precios is None else precios.get(modelo.split("/", 1)[1])
+            return info is not None and es_candidato_permitido(modelo, info)
+        return es_candidato_permitido(modelo)
+    return permitido
+
+
+def texto_cambios(cambios) -> str:
+    return "\n".join(f"- {c.modo}: `{c.modelo}` {ACCIONES.get(c.accion, c.accion)} ({c.motivo})" for c in cambios)
+
+
+def main(argv=None, repo=_AUTO, leer_precios=precios_openrouter) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--modo", choices=sorted(LISTAS), help="chequear solo esa lista")
     opciones = p.parse_args(argv)
@@ -55,17 +113,38 @@ def main(argv=None) -> int:
             print(f"      - {f}")
         return r
 
+    modos = [opciones.modo] if opciones.modo else ["bot", "app"]
+    repo = repositorio() if repo is _AUTO else repo
+    filas, cambios = [], []
+    if repo is not None:
+        try:
+            filas = repo.modelos_ia()
+        except Exception as e:
+            print(f"[WARN] No se pudo leer la cadena de la base ({type(e).__name__}): el chequeo solo informa.")
+            repo = None
+
     resultados = []
     avisos = []                          # van arriba de la tabla del resumen
-    for modo in ([opciones.modo] if opciones.modo else ["bot", "app"]):
-        texto = get_setting(LISTAS[modo])
-        if modo == "app" and not texto and not opciones.modo:
-            print(">>> Sin MODELOS_IA_APP: no se chequea la lista de la app.")
-            avisos.append(AVISO_SIN_LISTA_APP)
-            if os.getenv("GITHUB_ACTIONS"):
-                print(f"::warning::{AVISO_SIN_LISTA_APP}")
-            continue
-        modelos = leer_lista(texto, get_setting("GEMINI_MODEL"))
+    for modo in modos:
+        if repo is not None and cadena_ia.orden(filas, modo):
+            nombres = cadena_ia.orden(filas, modo)
+        else:
+            variable = LISTAS[modo]
+            texto = get_setting(variable)
+            if modo == "app" and not texto and repo is not None:
+                variable, texto = "MODELOS_IA", get_setting("MODELOS_IA")   # como la app sin MODELOS_IA_APP
+            if modo == "app" and not texto and not opciones.modo:
+                print(">>> Sin MODELOS_IA_APP: no se chequea la lista de la app.")
+                avisos.append(AVISO_SIN_LISTA_APP)
+                if os.getenv("GITHUB_ACTIONS"):
+                    print(f"::warning::{AVISO_SIN_LISTA_APP}")
+                continue
+            nombres = [m.etiqueta for m in leer_lista(texto, get_setting("GEMINI_MODEL"))]
+            if repo is not None and nombres:
+                nuevas, iniciales = cadena_ia.semilla(modo, nombres, variable)
+                filas += nuevas
+                cambios += iniciales
+        modelos = leer_lista(", ".join(nombres), get_setting("GEMINI_MODEL"))
         print(f">>> Lista {modo}: {', '.join(m.etiqueta for m in modelos)}")
         for m in modelos:
             modelos_de[(modo, m.etiqueta)] = m
@@ -74,13 +153,53 @@ def main(argv=None) -> int:
     # Un 429, un 5xx o una demora no es una falla del modelo: se lo prueba una vez más al final.
     resultados = reintentar_pasajeros(resultados, lambda r: probar(modelos_de[(r.modo, r.modelo)], r.modo))
 
+    candidatos = []
+    guardado_ok = True
+    if repo is not None:
+        ahora = datetime.now(timezone.utc)
+        filas = cadena_ia.agregar_candidatos(filas, modos)
+        filas, acomodos, necesitan = cadena_ia.aplicar_resultados(filas, resultados, ahora)
+        cambios += acomodos
+        permitido = permitido_con(leer_precios)
+        for modo in modos:
+            faltan = necesitan.get(modo) or []
+            if not faltan:
+                continue
+            probados = []
+            for nombre in cadena_ia.candidatos_a_probar(filas, modo, permitido):
+                if sum(r.aprobado for r in probados) >= len(faltan):
+                    break
+                print(f">>> Candidato {modo}: {nombre}")
+                probados.append(probar(leer_lista(nombre)[0], modo))
+            filas, entradas = cadena_ia.colocar_candidatos(filas, modo, faltan, probados, ahora)
+            cambios += entradas
+            candidatos += probados
+        try:
+            repo.guardar_chequeo_ia(os.getenv("GITHUB_RUN_ID"), filas,
+                                    [cadena_ia.fila_chequeo(r) for r in resultados + candidatos], cambios)
+        except Exception as e:
+            guardado_ok = False
+            print(f"::error::No se pudo guardar la cadena en la base ({type(e).__name__}): queda la de ayer."
+                  if os.getenv("GITHUB_ACTIONS") else f"[ERROR] No se pudo guardar la cadena ({type(e).__name__}).")
+        if os.getenv("GITHUB_ACTIONS"):
+            for c in cambios:
+                if c.accion != "semilla":
+                    print(f"::notice::{c.modo}: {c.modelo} {ACCIONES.get(c.accion, c.accion)} ({c.motivo})")
+
     if os.getenv("GITHUB_ACTIONS"):
         for r in resultados:
             if not r.aprobado:
                 print(f"::warning::{r.modelo} ({r.modo}) no aprobó el chequeo"
                       f"{' (tampoco en el reintento)' if r.reintentado else ''}: {r.error or f'{r.aciertos}/{r.total}'}")
 
-    resumen = "\n\n".join([*(f"> ⚠️ {a}" for a in avisos), resumen_markdown(resultados)])
+    partes = [*(f"> ⚠️ {a}" for a in avisos), resumen_markdown(resultados)]
+    if candidatos:
+        partes += ["**Candidatos probados**", resumen_markdown(candidatos)]
+    if repo is not None:
+        partes += ["**Cambios en la cadena**", texto_cambios(cambios) or "Ninguno."]
+        partes += ["**Cadena de hoy**", "\n".join(f"- {m}: {', '.join(cadena_ia.orden(filas, m)) or '(vacía)'}"
+                                                  for m in modos)]
+    resumen = "\n\n".join(partes)
     print("\n" + resumen)
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
@@ -90,7 +209,7 @@ def main(argv=None) -> int:
     for modo in sin_aprobados:
         print(f"::error::Ningún modelo de la lista {modo} aprobó el chequeo." if os.getenv("GITHUB_ACTIONS")
               else f"[ERROR] Ningún modelo de la lista {modo} aprobó el chequeo.")
-    return 1 if (sin_aprobados or not resultados) else 0
+    return 1 if (sin_aprobados or not resultados or not guardado_ok) else 0
 
 
 if __name__ == "__main__":

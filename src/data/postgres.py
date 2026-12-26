@@ -16,7 +16,7 @@ from typing import Any, Dict, Iterator, List, Optional
 
 import pytz
 
-from src.data.base import (COLUMNAS_FILA, CargaPendiente, Cliente, LimitePendientes, Meta, PendienteYaTomada,
+from src.data.base import (COLUMNAS_FILA, CambioModelo, CargaPendiente, Cliente, FilaModelo, LimitePendientes, Meta, PendienteYaTomada,
                            RepositorioDatos, numero_de_celda)
 
 TZ = pytz.timezone("America/Argentina/Buenos_Aires")
@@ -107,6 +107,7 @@ def registro_a_movimiento(r: Dict[str, Any]) -> Dict[str, Any]:
 # ---------- Repositorio ----------
 class RepositorioPostgres(RepositorioDatos):
     soporta_pendientes = True
+    soporta_modelos_ia = True
 
     def __init__(self, dsn: Optional[str] = None, conexion=None, **_ignorados):
         """
@@ -436,6 +437,45 @@ class RepositorioPostgres(RepositorioDatos):
                 "conexion_ms, respuesta_ms) "
                 "values (%(proveedor)s, %(modelo)s, %(modo)s, %(tarea)s, %(intento)s, %(duracion_ms)s, %(ok)s, "
                 "%(json_valido)s, %(error)s, %(conexion_ms)s, %(respuesta_ms)s)", valores)
+
+    # ---------- Cadena de modelos de IA (IA que se repara sola, parte 2) ----------
+    CAMPOS_MODELO = ("modo", "modelo", "estado", "posicion", "reemplaza", "origen", "fallas_seguidas",
+                     "ultimo_chequeo", "ultimo_resultado")
+
+    def cadena_modelos_ia(self, modo: str) -> List[str]:
+        with self._tx() as cur:
+            cur.execute("select modelo from modelos_ia where modo = %s and estado in ('activo', 'fallando') "
+                        "order by estado <> 'activo', posicion", (modo,))
+            return [r["modelo"] for r in cur.fetchall()]
+
+    def modelos_ia(self) -> List[FilaModelo]:
+        with self._tx() as cur:
+            cur.execute(f"select {', '.join(self.CAMPOS_MODELO)} from modelos_ia order by modo, posicion, modelo")
+            return [FilaModelo(**r) for r in cur.fetchall()]
+
+    def guardar_chequeo_ia(self, corrida: Optional[str], filas: List[FilaModelo], chequeos: List[Dict[str, Any]],
+                           cambios: List[CambioModelo], dias_chequeos: int = 90) -> None:
+        campos = self.CAMPOS_MODELO
+        actualizar = ", ".join(f"{c} = excluded.{c}" for c in campos if c not in ("modo", "modelo"))
+        with self._tx() as cur:
+            # Primero los que dejan de ser activos: así un lugar se libera antes de que otro lo ocupe
+            for f in sorted(filas, key=lambda f: f.estado == "activo"):
+                cur.execute(f"insert into modelos_ia ({', '.join(campos)}) "
+                            f"values ({', '.join(f'%({c})s' for c in campos)}) "
+                            f"on conflict (modo, modelo) do update set {actualizar}",
+                            {c: getattr(f, c) for c in campos})
+            for ch in chequeos:
+                cur.execute("insert into chequeos_ia (corrida, modo, modelo, aprobado, aciertos, total, mediana_ms, "
+                            "causa, reintentado) values (%(corrida)s, %(modo)s, %(modelo)s, %(aprobado)s, "
+                            "%(aciertos)s, %(total)s, %(mediana_ms)s, %(causa)s, %(reintentado)s)",
+                            {**ch, "corrida": corrida})
+            for c in cambios:
+                cur.execute("insert into cambios_modelos_ia (corrida, modo, modelo, accion, reemplaza, motivo, "
+                            "lista_antes, lista_despues) values (%s, %s, %s, %s, %s, %s, %s, %s)",
+                            (corrida, c.modo, c.modelo, c.accion, c.reemplaza, c.motivo[:200], c.lista_antes,
+                             c.lista_despues))
+            cur.execute("delete from chequeos_ia where creado_en < now() - make_interval(days => %s)",
+                        (dias_chequeos,))
 
     # ---------- Diccionario de jerga (Paso 6) ----------
     CAMPOS_JERGA = ("categoria", "tipo", "descripcion", "estado", "observaciones", "ultima_carga", "conflicto")

@@ -1,20 +1,21 @@
 name: Chequeo de modelos de IA
 
-# Prueba cada modelo de la lista con frases de respuesta conocida (scripts/chequeo_ia.py).
-# Por ahora SOLO INFORMA: no cambia ninguna lista. Termina en rojo (y GitHub avisa por mail)
-# si en alguna lista no aprobó ningún modelo.
+# Prueba cada modelo de la cadena con frases de respuesta conocida (scripts/chequeo_ia.py) y la
+# acomoda en la base (tabla modelos_ia): el que falla va al final, el que vuelve recupera su lugar
+# y, si hace falta, entra un candidato gratis. Al terminar arranca el bot (financial_bot.yml).
+# Termina en rojo (y GitHub avisa por mail) si en alguna lista no aprobó ningún modelo o si no se
+# pudo guardar la cadena.
 on:
   workflow_dispatch: # a mano, desde Actions > Chequeo de modelos de IA > Run workflow
-  # Horario automático desde el 25/12/2026.
-  # GitHub usa UTC: '0 0 * * *' = 00:00 UTC = 21:00 en Argentina (UTC-3, sin horario de verano),
-  # 3 horas antes del bot ('0 3 * * *' = 00:00 en Argentina).
+  # GitHub usa UTC: '17 3 * * *' = 00:17 en Argentina (UTC-3, sin horario de verano).
+  # Minuto impar: los horarios en punto son los que más se atrasan.
   schedule:
-    - cron: '0 0 * * *'
+    - cron: '17 3 * * *'
 
 jobs:
   chequeo:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45 # los candidatos suman tiempo
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -37,6 +38,8 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           PARSER_RULES: ${{ secrets.PARSER_RULES }}
           KEYWORDS_JSON: ${{ secrets.KEYWORDS_JSON }}
+          # La cadena vive en la base; las listas de abajo solo sirven la primera vez y de respaldo
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           # Listas (variables del repo, no secrets): la del bot y, opcional, la de la app
           MODELOS_IA: ${{ vars.MODELOS_IA }}
           MODELOS_IA_APP: ${{ vars.MODELOS_IA_APP }}
