@@ -441,9 +441,11 @@ class RepositorioPostgres(RepositorioDatos):
                 "values (%(proveedor)s, %(modelo)s, %(modo)s, %(tarea)s, %(intento)s, %(duracion_ms)s, %(ok)s, "
                 "%(json_valido)s, %(error)s, %(conexion_ms)s, %(respuesta_ms)s)", valores)
 
-    # ---------- Cadena de modelos de IA (IA que se repara sola, parte 2) ----------
+    # ---------- Cadena de modelos de IA (IA que se repara sola, partes 2 y 3) ----------
     CAMPOS_MODELO = ("modo", "modelo", "estado", "posicion", "reemplaza", "origen", "fallas_seguidas",
-                     "ultimo_chequeo", "ultimo_resultado")
+                     "ultimo_chequeo", "ultimo_resultado", "fijo_hasta")
+    CAMPOS_CAMBIO = ("id", "creado_en", "corrida", "modo", "modelo", "accion", "reemplaza", "motivo", "lista_antes",
+                     "lista_despues", "autor", "cadena_antes", "cadena_despues", "revertido_en", "revertido_por")
 
     def cadena_modelos_ia(self, modo: str) -> List[str]:
         with self._tx() as cur:
@@ -451,39 +453,87 @@ class RepositorioPostgres(RepositorioDatos):
                         "order by estado <> 'activo', posicion", (modo,))
             return [r["modelo"] for r in cur.fetchall()]
 
+    def _leer_modelos(self, cur) -> List[FilaModelo]:
+        cur.execute(f"select {', '.join(self.CAMPOS_MODELO)} from modelos_ia order by modo, posicion, modelo")
+        return [FilaModelo(**r) for r in cur.fetchall()]
+
     def modelos_ia(self) -> List[FilaModelo]:
         with self._tx() as cur:
-            cur.execute(f"select {', '.join(self.CAMPOS_MODELO)} from modelos_ia order by modo, posicion, modelo")
-            return [FilaModelo(**r) for r in cur.fetchall()]
+            return self._leer_modelos(cur)
 
-    def guardar_chequeo_ia(self, corrida: Optional[str], filas: List[FilaModelo], chequeos: List[Dict[str, Any]],
-                           cambios: List[CambioModelo], dias_chequeos: int = 90) -> None:
+    @staticmethod
+    def _bloquear_modelos(cur) -> None:
+        # El chequeo y el panel no se pisan: el segundo espera a que termine el primero
+        cur.execute("lock table modelos_ia in share row exclusive mode")
+
+    def _escribir_modelos(self, cur, filas: List[FilaModelo]) -> None:
         campos = self.CAMPOS_MODELO
         actualizar = ", ".join(f"{c} = excluded.{c}" for c in campos if c not in ("modo", "modelo"))
+        # El índice único de lugares se controla fila por fila: si un modelo pasa del lugar 3 al 1
+        # mientras otro ocupa el 3, chocarían en el medio. Por eso primero se corren a un lugar
+        # provisorio (+100000) los activos que se van a escribir, y después se escriben los definitivos.
+        for modo in sorted({f.modo for f in filas}):
+            cur.execute("update modelos_ia set posicion = posicion + %s where modo = %s and estado = 'activo' "
+                        "and modelo = any(%s)", (LUGAR_PROVISORIO, modo, [f.modelo for f in filas if f.modo == modo]))
+        for f in filas:
+            cur.execute(f"insert into modelos_ia ({', '.join(campos)}) "
+                        f"values ({', '.join(f'%({c})s' for c in campos)}) "
+                        f"on conflict (modo, modelo) do update set {actualizar}",
+                        {c: getattr(f, c) for c in campos})
+
+    @staticmethod
+    def _insertar_cambio(cur, corrida: Optional[str], c: CambioModelo) -> int:
+        from psycopg.types.json import Jsonb
+        cur.execute("insert into cambios_modelos_ia (corrida, modo, modelo, accion, reemplaza, motivo, lista_antes, "
+                    "lista_despues, autor, cadena_antes, cadena_despues) "
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+                    (corrida, c.modo, c.modelo, c.accion, c.reemplaza, c.motivo[:200], c.lista_antes, c.lista_despues,
+                     c.autor, None if c.cadena_antes is None else Jsonb(c.cadena_antes),
+                     None if c.cadena_despues is None else Jsonb(c.cadena_despues)))
+        return cur.fetchone()["id"]
+
+    def guardar_chequeo_ia(self, corrida: Optional[str], filas: List[FilaModelo], chequeos: List[Dict[str, Any]],
+                           cambios: List[CambioModelo], dias_chequeos: int = 90, recalcular=None) -> None:
         with self._tx() as cur:
-            # El índice único de lugares se controla fila por fila: si un modelo pasa del lugar 3 al 1
-            # mientras otro ocupa el 3, chocarían en el medio. Por eso primero se corren a un lugar
-            # provisorio (+100000) los activos que se van a escribir, y después se escriben los definitivos.
-            for modo in sorted({f.modo for f in filas}):
-                cur.execute("update modelos_ia set posicion = posicion + %s where modo = %s and estado = 'activo' "
-                            "and modelo = any(%s)", (LUGAR_PROVISORIO, modo, [f.modelo for f in filas if f.modo == modo]))
-            for f in filas:
-                cur.execute(f"insert into modelos_ia ({', '.join(campos)}) "
-                            f"values ({', '.join(f'%({c})s' for c in campos)}) "
-                            f"on conflict (modo, modelo) do update set {actualizar}",
-                            {c: getattr(f, c) for c in campos})
+            if recalcular is not None:
+                self._bloquear_modelos(cur)
+                filas, cambios = recalcular(self._leer_modelos(cur))
+            self._escribir_modelos(cur, filas)
             for ch in chequeos:
                 cur.execute("insert into chequeos_ia (corrida, modo, modelo, aprobado, aciertos, total, mediana_ms, "
                             "causa, reintentado) values (%(corrida)s, %(modo)s, %(modelo)s, %(aprobado)s, "
                             "%(aciertos)s, %(total)s, %(mediana_ms)s, %(causa)s, %(reintentado)s)",
                             {**ch, "corrida": corrida})
             for c in cambios:
-                cur.execute("insert into cambios_modelos_ia (corrida, modo, modelo, accion, reemplaza, motivo, "
-                            "lista_antes, lista_despues) values (%s, %s, %s, %s, %s, %s, %s, %s)",
-                            (corrida, c.modo, c.modelo, c.accion, c.reemplaza, c.motivo[:200], c.lista_antes,
-                             c.lista_despues))
+                self._insertar_cambio(cur, corrida, c)
             cur.execute("delete from chequeos_ia where creado_en < now() - make_interval(days => %s)",
                         (dias_chequeos,))
+
+    def cambiar_cadena_ia(self, operar, revertir_desde=None) -> int:
+        with self._tx() as cur:
+            self._bloquear_modelos(cur)
+            filas, cambio = operar(self._leer_modelos(cur))
+            self._escribir_modelos(cur, filas)
+            nuevo = self._insertar_cambio(cur, None, cambio)
+            if revertir_desde is not None:
+                modo, desde = revertir_desde
+                cur.execute("update cambios_modelos_ia set revertido_en = now(), revertido_por = %s "
+                            "where modo = %s and id >= %s and id <> %s and revertido_en is null",
+                            (nuevo, modo, desde, nuevo))
+            return nuevo
+
+    def historial_cambios_ia(self, limite: int = 50) -> List[CambioModelo]:
+        with self._tx() as cur:
+            cur.execute(f"select {', '.join(self.CAMPOS_CAMBIO)} from cambios_modelos_ia order by id desc limit %s",
+                        (limite,))
+            return [CambioModelo(**r) for r in cur.fetchall()]
+
+    def ultimos_chequeos_ia(self, dias: int = 7) -> List[Dict[str, Any]]:
+        with self._tx() as cur:
+            cur.execute("select creado_en, corrida, modo, modelo, aprobado, aciertos, total, mediana_ms, causa, "
+                        "reintentado from chequeos_ia where creado_en > now() - make_interval(days => %s) "
+                        "order by creado_en desc, id desc", (dias,))
+            return cur.fetchall()
 
     # ---------- Diccionario de jerga (Paso 6) ----------
     CAMPOS_JERGA = ("categoria", "tipo", "descripcion", "estado", "observaciones", "ultima_carga", "conflicto")

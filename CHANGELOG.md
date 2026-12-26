@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased] - Phase 3: model chain panel (self-healing AI, part 3)
+### Added
+- Admin panel, AI health tab: the bot and app chains (place, state, who each substitute replaces, last check, pin), candidates and removed models, the change history with "Volver atrás", manual changes (move up or down, remove, put back in its place, add to the chain, add a free candidate) and the last 7 days of check results.
+- Every change shows before/after and needs Confirmar; removing and reverting also ask to type the mode. "Volver atrás" leaves the chain as it was before that change and also undoes the later ones in that mode (`revertido_en`, `revertido_por`).
+- `db/migraciones/11_panel_modelos_ia.sql`: `modelos_ia.fijo_hasta`, and `autor`, `cadena_antes` and `cadena_despues` in `cambios_modelos_ia`. A deferred trigger rejects leaving a mode without an active model.
+
+### Changed
+- A manual change or a revert pins the models it touched for 7 days: one failed check does not move them, two in a row do.
+- The check recomputes the chain with the table locked when it saves, so a change made from the panel while it runs is not overwritten. Every change it makes now stores the full chain before and after.
+- Confirming a change in the panel clears the 10-minute chain cache: on Streamlit Cloud the next load of any user already uses the new chain.
+
+### Fixed
+- Saving the chain no longer collides with the unique place index when a substitute changes places in the same night.
+
 ## [Unreleased] - Phase 3: self-healing model chain (self-healing AI, part 2)
 ### Added
 - The model chain lives in the database (`db/migraciones/10_modelos_ia.sql`: `modelos_ia`, `chequeos_ia`, `cambios_modelos_ia`), one for the bot and one for the app. The daily check maintains it: a model that fails (wrong answer, or no answer after the retry) moves to the end of the chain without being deleted, and gets its place back when it passes again.

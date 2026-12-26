@@ -303,6 +303,13 @@ def _fases_de(fases: Dict[str, int]) -> Dict[str, Optional[int]]:
 FUENTE_CADENA: Optional[Callable[[str], List[str]]] = None
 CACHE_CADENA_SEG = 600.0     # la app no consulta la base en cada carga
 ESPERA_SI_FALLA_SEG = 60.0   # si la base no respondió, no se la vuelve a probar en cada carga
+_MEMORIA: Dict[str, Any] = {}   # modo -> (vence, nombres)
+
+
+def olvidar_cadena() -> None:
+    """La próxima carga vuelve a leer la cadena de la base (el panel la llama al cambiarla). En Streamlit
+    Cloud es un solo proceso para todos los usuarios: el cambio vale enseguida para todos."""
+    _MEMORIA.clear()
 
 
 def usar_cadena_de(repo: Any, ttl: float = CACHE_CADENA_SEG, reloj: Callable[[], float] = time.monotonic) -> bool:
@@ -311,7 +318,8 @@ def usar_cadena_de(repo: Any, ttl: float = CACHE_CADENA_SEG, reloj: Callable[[],
     if not getattr(repo, "soporta_modelos_ia", False):
         FUENTE_CADENA = None
         return False
-    memoria: Dict[str, Any] = {}
+    memoria = _MEMORIA
+    memoria.clear()
 
     def fuente(modo: str) -> List[str]:
         ahora = reloj()

@@ -78,6 +78,35 @@ def filtrar_openrouter(datos: Dict[str, Any]) -> List[Disponible]:
     return sorted(salida, key=lambda d: d.modelo)
 
 
+def precios_openrouter() -> Optional[Dict[str, Dict[str, Any]]]:
+    """id -> datos del modelo, de la lista pública de OpenRouter. None si no responde (y entonces
+    ningún candidato de OpenRouter se acepta: sin precio confirmado no entra)."""
+    import requests
+    try:
+        r = requests.get(URL_MODELOS["openrouter"], timeout=20)
+        r.raise_for_status()
+        return {m.get("id"): m for m in r.json().get("data") or []}
+    except Exception as e:
+        print(f"[WARN] No se pudo leer la lista de precios de OpenRouter ({type(e).__name__}): "
+              "no se aceptan sus candidatos.")
+        return None
+
+
+def permitido_con(leer_precios=precios_openrouter):
+    """Regla de candidato gratis, consultando los precios de OpenRouter una sola vez (y solo si hace falta)."""
+    memoria: Dict[str, Any] = {}
+
+    def permitido(modelo: str) -> bool:
+        if modelo.startswith("openrouter/"):
+            if "precios" not in memoria:
+                memoria["precios"] = leer_precios()
+            precios = memoria["precios"]
+            info = None if precios is None else precios.get(modelo.split("/", 1)[1])
+            return info is not None and es_candidato_permitido(modelo, info)
+        return es_candidato_permitido(modelo)
+    return permitido
+
+
 def tabla(disponibles: Iterable[Disponible]) -> str:
     filas = ["| Modelo | Contexto | Nota |", "|---|---:|---|"]
     for d in disponibles:

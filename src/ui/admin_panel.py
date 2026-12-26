@@ -44,7 +44,10 @@ def render_salud_ia():
     from src.logic import salud_ia
 
     try:
-        render_cargas_pendientes(obtener_repositorio())
+        repo = obtener_repositorio()
+        render_cargas_pendientes(repo)
+        from src.ui.panel_cadena import render_cadena_ia
+        render_cadena_ia(repo)   # parte 3: cadena de modelos, cambios a mano, historial y chequeos
     except Exception as e:
         st.error(f"No se pudo leer la base: {type(e).__name__}")
     try:
