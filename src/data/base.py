@@ -143,6 +143,7 @@ class FilaModelo:
     fallas_seguidas: int = 0
     ultimo_chequeo: Optional[datetime] = None
     ultimo_resultado: Optional[str] = None
+    fijo_hasta: Optional[datetime] = None  # fijado a mano (panel): una falla no lo mueve, dos seguidas sí
 
 
 @dataclass
@@ -155,6 +156,19 @@ class CambioModelo:
     lista_antes: str
     lista_despues: str
     reemplaza: Optional[str] = None
+    autor: str = "chequeo"                       # chequeo o panel
+    cadena_antes: Optional[List[Dict[str, Any]]] = None    # la cadena completa (para volver atrás)
+    cadena_despues: Optional[List[Dict[str, Any]]] = None
+    # Solo al leer el historial
+    id: Optional[int] = None
+    creado_en: Optional[datetime] = None
+    corrida: Optional[str] = None
+    revertido_en: Optional[datetime] = None
+    revertido_por: Optional[int] = None
+
+
+class CadenaCambio(Exception):
+    """La cadena cambió mientras se miraba (otro cambio o el chequeo): no se guarda nada."""
 
 
 class RepositorioDatos(ABC):
@@ -310,9 +324,23 @@ class RepositorioDatos(ABC):
         return []
 
     def guardar_chequeo_ia(self, corrida: Optional[str], filas: List[FilaModelo], chequeos: List[Dict[str, Any]],
-                           cambios: List[CambioModelo], dias_chequeos: int = 90) -> None:
-        """En UNA transacción: la cadena nueva, el resultado de cada modelo y los cambios."""
+                           cambios: List[CambioModelo], dias_chequeos: int = 90, recalcular=None) -> None:
+        """En UNA transacción: la cadena nueva, el resultado de cada modelo y los cambios.
+        recalcular(filas_frescas) -> (filas, cambios): se vuelve a calcular sobre la cadena leída con la
+        tabla bloqueada (si alguien la cambió desde el panel mientras corría el chequeo, no se pisa)."""
         raise NotImplementedError("La cadena de modelos necesita DATA_BACKEND=postgres.")
+
+    def cambiar_cadena_ia(self, operar, revertir_desde=None) -> int:
+        """Cambio desde el panel, en UNA transacción con la tabla bloqueada: operar(filas) -> (filas, cambio).
+        revertir_desde=(modo, id): ese cambio y los posteriores de ese modo quedan revertidos por el nuevo.
+        Devuelve el id del cambio."""
+        raise NotImplementedError("La cadena de modelos necesita DATA_BACKEND=postgres.")
+
+    def historial_cambios_ia(self, limite: int = 50) -> List[CambioModelo]:
+        return []
+
+    def ultimos_chequeos_ia(self, dias: int = 7) -> List[Dict[str, Any]]:
+        return []
 
     def completar_pendiente(self, pendiente: CargaPendiente, filas: List[List[Any]], meta: Optional[Meta]) -> None:
         """En UNA transacción: guarda movimientos y meta y la marca procesada. PendienteYaTomada si ya no es suya."""

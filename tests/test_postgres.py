@@ -98,6 +98,12 @@ def repo():
     conn = psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=20)
     try:
         with conn.transaction(force_rollback=True):
+            # ECONO_TEST_MIGRACION=db/migraciones/N.sql: la aplica dentro de esta transacción (se deshace),
+            # para probar el código antes de aplicarla de verdad en Supabase
+            migracion = os.getenv("ECONO_TEST_MIGRACION")
+            if migracion:
+                sql = open(migracion, encoding="utf-8").read()
+                conn.execute(sql.split("begin;", 1)[1].rsplit("commit;", 1)[0])
             yield RepositorioPostgres(conexion=conn)
     finally:
         conn.close()
@@ -592,3 +598,75 @@ def test_un_suplente_puede_cambiar_de_lugar_en_la_misma_noche(repo):
     repo.guardar_chequeo_ia(None, filas, [], cambios + entradas)
     assert repo.cadena_modelos_ia("bot") == [s, b, c, a]
     assert {f.modelo: f.posicion for f in repo.modelos_ia()} == {a: 1, b: 2, c: 3, s: 1}
+
+
+# ---------- Panel de la cadena (parte 3, migración 11) ----------
+def _cadena_de_prueba(repo):
+    from src.logic import cadena_ia
+    with repo._tx() as cur:
+        cur.execute("delete from modelos_ia")
+        cur.execute("delete from cambios_modelos_ia")
+    filas, cambios = cadena_ia.semilla("bot", ["groq/a", "gemini/b", "openrouter/c:free"], "MODELOS_IA")
+    filas += cadena_ia.semilla("app", ["groq/a"], "MODELOS_IA_APP")[0]
+    repo.guardar_chequeo_ia(None, filas, [], cambios)
+    return cadena_ia
+
+
+@db
+def test_panel_cambia_la_cadena_con_foto_y_fijacion(repo):
+    from datetime import timezone
+    cadena_ia = _cadena_de_prueba(repo)
+    ahora = datetime(2026, 12, 27, 12, 0, tzinfo=timezone.utc)
+    nuevo = repo.cambiar_cadena_ia(lambda filas: cadena_ia.mover(filas, "bot", "openrouter/c:free", True, ahora))
+    assert repo.cadena_modelos_ia("bot") == ["groq/a", "openrouter/c:free", "gemini/b"]   # intercambio sin choque
+    fijados = {f.modelo: f.fijo_hasta for f in repo.modelos_ia() if f.modo == "bot" and f.fijo_hasta}
+    assert set(fijados) == {"openrouter/c:free", "gemini/b"}
+    c = repo.historial_cambios_ia(1)[0]
+    assert (c.id, c.autor, c.accion) == (nuevo, "panel", "manual")
+    assert [x["modelo"] for x in c.cadena_antes] == ["groq/a", "gemini/b", "openrouter/c:free"]
+    assert c.cadena_despues[1] == {"modelo": "openrouter/c:free", "estado": "activo", "posicion": 2, "reemplaza": None}
+    semilla = repo.historial_cambios_ia(10)[-1]
+    assert semilla.autor == "chequeo" and semilla.cadena_antes == []             # los del chequeo también tienen foto
+
+
+@db
+def test_volver_atras_en_la_base_marca_este_y_los_posteriores(repo):
+    from datetime import timezone
+    cadena_ia = _cadena_de_prueba(repo)
+    ahora = datetime(2026, 12, 27, 12, 0, tzinfo=timezone.utc)
+    primero = repo.cambiar_cadena_ia(lambda f: cadena_ia.mover(f, "bot", "groq/a", False, ahora))
+    segundo = repo.cambiar_cadena_ia(lambda f: cadena_ia.sacar(f, "bot", "openrouter/c:free", ahora))
+    otro_modo = repo.cambiar_cadena_ia(lambda f: cadena_ia.sumar_candidato(f, "app", "groq/x", lambda m: True))
+    original = next(c for c in repo.historial_cambios_ia(10) if c.id == primero)
+    volver = repo.cambiar_cadena_ia(lambda f: cadena_ia.volver_atras(f, original, ahora)[:2],
+                                    revertir_desde=("bot", primero))
+    assert repo.cadena_modelos_ia("bot") == ["groq/a", "gemini/b", "openrouter/c:free"]
+    marcas = {c.id: c.revertido_por for c in repo.historial_cambios_ia(10)}
+    assert marcas[primero] == volver and marcas[segundo] == volver and marcas[volver] is None
+    assert marcas[otro_modo] is None                                             # el otro modo no se toca
+
+
+@db
+def test_la_base_no_deja_la_cadena_vacia(repo):
+    import psycopg
+    _cadena_de_prueba(repo)
+    with pytest.raises(psycopg.errors.CheckViolation, match="sin ningún modelo activo"):
+        with repo._tx() as cur:
+            cur.execute("update modelos_ia set estado = 'fuera', posicion = null, reemplaza = null where modo = 'app'")
+            cur.execute("set constraints modelos_ia_nunca_vacia immediate")
+
+
+@db
+def test_el_chequeo_recalcula_con_la_tabla_bloqueada(repo):
+    from datetime import timezone
+    from src.logic.chequeo_ia import Resultado
+    cadena_ia = _cadena_de_prueba(repo)
+    ahora = datetime(2026, 12, 27, 12, 0, tzinfo=timezone.utc)
+    vieja = repo.modelos_ia()                                                     # lo que leyó al empezar
+    repo.cambiar_cadena_ia(lambda f: cadena_ia.sacar(f, "bot", "gemini/b", ahora))   # el panel, mientras corre
+    rs = [Resultado("groq/a", "bot", aciertos=8), Resultado("openrouter/c:free", "bot", error="HTTP 429", reintentado=True)]
+    filas_viejas, cambios_viejos, _ = cadena_ia.aplicar_resultados(vieja, rs, ahora)
+    repo.guardar_chequeo_ia(None, filas_viejas, [], cambios_viejos,
+                            recalcular=lambda frescas: cadena_ia.aplicar_resultados(frescas, rs, ahora)[:2])
+    filas = {f.modelo: f.estado for f in repo.modelos_ia() if f.modo == "bot"}
+    assert filas["gemini/b"] == "fuera" and filas["openrouter/c:free"] == "fallando"   # no pisó el cambio a mano

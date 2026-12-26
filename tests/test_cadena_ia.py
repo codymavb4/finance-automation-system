@@ -283,13 +283,16 @@ class RepoChequeo:
 
     def __init__(self, filas=(), falla_guardar=False):
         self.filas, self.falla_guardar, self.guardado = list(filas), falla_guardar, None
+        self.frescas = None             # la cadena al momento de guardar (si cambió mientras corría)
 
     def modelos_ia(self):
         return list(self.filas)
 
-    def guardar_chequeo_ia(self, corrida, filas, chequeos, cambios):
+    def guardar_chequeo_ia(self, corrida, filas, chequeos, cambios, recalcular=None):
         if self.falla_guardar:
             raise OSError("base")
+        if recalcular is not None:      # como la base: se recalcula sobre lo que hay al guardar
+            filas, cambios = recalcular(list(self.frescas if self.frescas is not None else self.filas))
         self.guardado = dict(corrida=corrida, filas=filas, chequeos=chequeos, cambios=cambios)
 
 
@@ -489,3 +492,162 @@ def test_el_bot_encadenado_corre_solo_si_el_chequeo_fue_por_horario(monkeypatch,
 def test_el_workflow_le_pasa_al_control_como_arranco_el_chequeo():
     bot = leer_workflow("financial_bot.yml")
     assert "CHEQUEO_EVENTO: ${{ github.event.workflow_run.event }}" in bot
+
+
+# ---------- Parte 3: fijación, fotos y cambios a mano ----------
+from src.logic.cadena_ia import CambioInvalido  # noqa: E402
+
+
+def con_suplente():
+    """bot: GROQ 1 activo, GEMINI 2 activo, GLM 3 fallando con C20 de suplente."""
+    filas, _, nec = cadena_ia.aplicar_resultados(cadena(GROQ, GEMINI, GLM), [bien(GROQ), bien(GEMINI), mal(GLM)], AHORA)
+    filas, _ = cadena_ia.colocar_candidatos(filas, "bot", nec["bot"], [bien(C20)], AHORA)
+    return filas
+
+
+def test_cada_cambio_guarda_la_cadena_completa_antes_y_despues():
+    _, iniciales = cadena_ia.semilla("bot", [GLM, GROQ], "MODELOS_IA")
+    assert iniciales[0].cadena_antes == [] and [x["modelo"] for x in iniciales[0].cadena_despues] == [GLM, GROQ]
+    _, cambios, _ = cadena_ia.aplicar_resultados(cadena(GLM, GROQ), [mal(GLM), bien(GROQ)], AHORA)
+    c, = cambios
+    assert c.cadena_antes[0] == {"modelo": GLM, "estado": "activo", "posicion": 1, "reemplaza": None}
+    assert c.cadena_despues[-1] == {"modelo": GLM, "estado": "fallando", "posicion": 1, "reemplaza": None}
+    assert c.autor == "chequeo"
+
+
+def test_fijado_una_falla_no_lo_mueve_dos_seguidas_si():
+    filas, _ = cadena_ia.mover(cadena(GROQ, GLM), "bot", GLM, True, AHORA)          # GLM primero, fijado
+    assert cadena_ia.fijado(fila(filas, GLM), AHORA)
+    filas, cambios, nec = cadena_ia.aplicar_resultados(filas, [mal(GLM), bien(GROQ)], AHORA)
+    assert cambios == [] and cadena_ia.orden(filas, "bot") == [GLM, GROQ] and nec == {"bot": []}
+    filas, cambios, _ = cadena_ia.aplicar_resultados(filas, [mal(GLM), bien(GROQ)], AHORA + timedelta(days=1))
+    assert [c.accion for c in cambios] == ["al_final"] and fila(filas, GLM).fijo_hasta is None   # se soltó
+
+
+def test_la_fijacion_vence_a_los_7_dias():
+    filas, _ = cadena_ia.mover(cadena(GROQ, GLM), "bot", GLM, True, AHORA)
+    assert fila(filas, GLM).fijo_hasta == AHORA + timedelta(days=7)
+    filas, cambios, _ = cadena_ia.aplicar_resultados(filas, [mal(GLM), bien(GROQ)], AHORA + timedelta(days=8))
+    assert [c.accion for c in cambios] == ["al_final"]                            # ya no está fijado
+
+
+def test_un_suplente_fijado_no_lo_desplaza_el_titular():
+    filas = con_suplente()
+    filas, _ = cadena_ia.mover(filas, "bot", C20, True, AHORA)                     # Juan lo sube: queda fijado
+    filas, cambios, _ = cadena_ia.aplicar_resultados(filas, [bien(m) for m in (C20, GROQ, GEMINI, GLM)], AHORA)
+    assert fila(filas, GLM).estado == "fallando" and fila(filas, C20).estado == "activo" and cambios == []
+
+
+def test_subir_un_suplente_mueve_tambien_a_su_titular():
+    filas, cambio = cadena_ia.mover(con_suplente(), "bot", C20, True, AHORA)
+    assert cadena_ia.orden(filas, "bot") == [GROQ, C20, GEMINI, GLM]
+    assert fila(filas, C20).posicion == fila(filas, GLM).posicion                 # siguen juntos
+    assert cambio.autor == "panel" and cambio.accion == "manual" and cambio.motivo == "subió al lugar 2 (a mano)"
+    assert cambio.lista_antes == f"{GROQ}, {GEMINI}, {C20}, {GLM}"
+    with pytest.raises(CambioInvalido, match="ya está primero"):
+        cadena_ia.mover(filas, "bot", GROQ, True, AHORA)
+    with pytest.raises(CambioInvalido, match="Solo se pueden subir"):
+        cadena_ia.mover(filas, "bot", GLM, True, AHORA)
+
+
+def test_sacar_deja_al_suplente_con_el_lugar_y_nunca_vacia():
+    filas, cambio = cadena_ia.sacar(con_suplente(), "bot", GLM, AHORA)
+    assert fila(filas, GLM).estado == "fuera" and fila(filas, C20).reemplaza is None
+    assert cadena_ia.orden(filas, "bot") == [GROQ, GEMINI, C20] and cambio.motivo == "sacado de la cadena (a mano)"
+    filas, _ = cadena_ia.sacar(cadena(GROQ, GEMINI), "bot", GROQ, AHORA)
+    with pytest.raises(CambioInvalido, match="quedaría sin ningún modelo activo"):
+        cadena_ia.sacar(filas, "bot", GEMINI, AHORA)
+
+
+def test_sacado_a_mano_el_chequeo_no_lo_vuelve_a_sumar():
+    filas, _ = cadena_ia.sacar(cadena(GROQ, GEMINI), "bot", GEMINI, AHORA)
+    filas = cadena_ia.agregar_candidatos(filas, ["bot"])
+    assert fila(filas, GEMINI).estado == "fuera" and cadena_ia.orden(filas, "bot") == [GROQ]
+
+
+def test_devolver_a_su_lugar_y_meter_en_la_cadena():
+    filas, cambio = cadena_ia.devolver(con_suplente(), "bot", GLM, AHORA)
+    assert cadena_ia.orden(filas, "bot") == [GROQ, GEMINI, GLM] and fila(filas, C20).estado == "candidato"
+    assert cambio.reemplaza == C20 and cadena_ia.fijado(fila(filas, GLM), AHORA)
+    filas, cambio = cadena_ia.meter(filas, "bot", QWEN, AHORA)
+    assert cadena_ia.orden(filas, "bot") == [GROQ, GEMINI, GLM, QWEN] and "lugar 4" in cambio.motivo
+    with pytest.raises(CambioInvalido, match="no está fallando"):
+        cadena_ia.devolver(filas, "bot", GROQ, AHORA)
+    with pytest.raises(CambioInvalido, match="ya está en la cadena"):
+        cadena_ia.meter(filas, "bot", GROQ, AHORA)
+
+
+def test_sumar_candidato_solo_gratis_y_con_formato():
+    permitido = lambda m: candidatos_ia.es_candidato_permitido(m, {"pricing": {"prompt": "0", "completion": "0"}})
+    filas, cambio = cadena_ia.sumar_candidato(cadena(GROQ), "bot", " groq/llama-nuevo ", permitido)
+    assert fila(filas, "groq/llama-nuevo").estado == "candidato" and cambio.lista_antes == cambio.lista_despues
+    with pytest.raises(CambioInvalido, match="proveedor/modelo"):
+        cadena_ia.sumar_candidato(filas, "bot", "cualquiera", permitido)
+    with pytest.raises(CambioInvalido, match="Solo se pueden sumar candidatos gratis"):
+        cadena_ia.sumar_candidato(filas, "bot", "openrouter/org/pago", permitido)
+    with pytest.raises(CambioInvalido, match="Solo se pueden sumar candidatos gratis"):
+        cadena_ia.sumar_candidato(filas, "bot", "gemini/gemini-3.8-pro", permitido)
+    with pytest.raises(CambioInvalido, match="ya está"):
+        cadena_ia.sumar_candidato(filas, "bot", GROQ, permitido)
+    filas = cadena(GROQ, GEMINI)
+    fila(filas, C20).estado = "fuera"                                               # sacado antes
+    filas, _ = cadena_ia.sumar_candidato(filas, "bot", C20, permitido)
+    assert fila(filas, C20).estado == "candidato"
+
+
+def con_ids(cambios, desde=1):
+    for i, c in enumerate(cambios, start=desde):
+        c.id = i
+    return cambios
+
+
+def test_volver_atras_deja_la_cadena_como_antes_con_estados_y_suplentes():
+    filas = con_suplente()
+    filas, bajar = cadena_ia.mover(filas, "bot", GROQ, False, AHORA)              # #1
+    filas, sacar = cadena_ia.sacar(filas, "bot", GLM, AHORA)                       # #2
+    historial = con_ids([bajar, sacar])
+    assert cadena_ia.posteriores(historial, bajar) == [sacar]
+    filas, cambio, avisos = cadena_ia.volver_atras(filas, bajar, AHORA)
+    assert cadena_ia.orden(filas, "bot") == [GROQ, GEMINI, C20, GLM] and avisos == []
+    assert fila(filas, GLM).estado == "fallando" and fila(filas, C20).reemplaza == GLM   # vuelven estado y suplente
+    assert cambio.accion == "volver_atras" and cambio.motivo == "vuelve a como estaba antes del cambio #1"
+
+
+def test_volver_atras_un_modelo_que_ya_no_existe_no_vuelve():
+    filas, mover_ = cadena_ia.mover(cadena(GROQ, GLM), "bot", GLM, True, AHORA)
+    con_ids([mover_])
+    f = fila(filas, GROQ)
+    f.estado, f.posicion, f.ultimo_resultado = "fuera", None, cadena_ia.NO_EXISTE
+    filas, _, avisos = cadena_ia.volver_atras(filas, mover_, AHORA)
+    assert cadena_ia.orden(filas, "bot") == [GLM] and "no existe" in avisos[0]
+
+
+def test_volver_atras_que_no_se_puede():
+    filas, iniciales = cadena_ia.semilla("bot", [GROQ], "MODELOS_IA")
+    semilla, = con_ids(iniciales)
+    with pytest.raises(CambioInvalido, match="sin ningún modelo activo"):     # antes de la semilla no había nada
+        cadena_ia.volver_atras(filas, semilla, AHORA)
+    viejo = cadena_ia.CambioModelo("bot", GROQ, "al_final", "x", "a", "b", id=9)
+    with pytest.raises(CambioInvalido, match="antes del panel"):
+        cadena_ia.volver_atras(filas, viejo, AHORA)
+    viejo.cadena_antes, viejo.revertido_en = [], AHORA
+    with pytest.raises(CambioInvalido, match="ya se volvió atrás"):
+        cadena_ia.volver_atras(filas, viejo, AHORA)
+
+
+def test_colocar_ignora_lo_que_ya_no_necesita_suplente():
+    filas, _, nec = cadena_ia.aplicar_resultados(cadena(GLM, GROQ), [mal(GLM), bien(GROQ)], AHORA)
+    filas, _ = cadena_ia.devolver(filas, "bot", GLM, AHORA)                       # desde el panel, mientras corría
+    filas, cambios = cadena_ia.colocar_candidatos(filas, "bot", nec["bot"], [bien(C20)], AHORA)
+    assert cambios == [] and fila(filas, C20).estado == "candidato"
+
+
+def test_el_chequeo_recalcula_sobre_la_cadena_que_hay_al_guardar(monkeypatch, tmp_path):
+    inicial = cadena(GLM, GEMINI, GROQ)
+    repo = RepoChequeo(inicial)
+    repo.frescas, _ = cadena_ia.sacar(inicial, "bot", GLM, AHORA)                 # el panel lo sacó mientras corría
+    correr_chequeo(monkeypatch, tmp_path, repo, {("bot", GLM): mal(GLM)}, valores={**VARIABLES, "MODELOS_IA_APP": ""})
+    g = repo.guardado
+    assert fila(g["filas"], GLM).estado == "fuera"                                # no se pisó el cambio a mano
+    assert cadena_ia.orden(g["filas"], "bot") == [GEMINI, GROQ]                   # y el candidato ya no hace falta
+    assert not any(c.accion == "entra" for c in g["cambios"])

@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from src.logic import cadena_ia  # noqa: E402
-from src.logic.candidatos_ia import URL_MODELOS, es_candidato_permitido  # noqa: E402
+from src.logic.candidatos_ia import permitido_con, precios_openrouter  # noqa: E402
 from src.logic.chequeo_ia import (chequear_modelo, fragmentos_privados, listas_sin_aprobados,  # noqa: E402
                                   reintentar_pasajeros, resumen_markdown)
 from src.logic.llm_parser import LLMTransactionParser  # noqa: E402
@@ -52,34 +52,6 @@ def repositorio():
     except Exception as e:
         print(f"[WARN] Sin conexión a la base ({type(e).__name__}): el chequeo solo informa.")
         return None
-
-
-def precios_openrouter():
-    """id -> datos del modelo, de la lista pública de OpenRouter. None si no responde (y entonces
-    ningún candidato de OpenRouter se prueba: sin precio confirmado no entra)."""
-    import requests
-    try:
-        r = requests.get(URL_MODELOS["openrouter"], timeout=20)
-        r.raise_for_status()
-        return {m.get("id"): m for m in r.json().get("data") or []}
-    except Exception as e:
-        print(f"[WARN] No se pudo leer la lista de precios de OpenRouter ({type(e).__name__}): "
-              "no se prueban sus candidatos.")
-        return None
-
-
-def permitido_con(leer_precios):
-    memoria = {}
-
-    def permitido(modelo: str) -> bool:
-        if modelo.startswith("openrouter/"):
-            if "precios" not in memoria:
-                memoria["precios"] = leer_precios()
-            precios = memoria["precios"]
-            info = None if precios is None else precios.get(modelo.split("/", 1)[1])
-            return info is not None and es_candidato_permitido(modelo, info)
-        return es_candidato_permitido(modelo)
-    return permitido
 
 
 def texto_cambios(cambios) -> str:
@@ -115,10 +87,11 @@ def main(argv=None, repo=_AUTO, leer_precios=precios_openrouter) -> int:
 
     modos = [opciones.modo] if opciones.modo else ["bot", "app"]
     repo = repositorio() if repo is _AUTO else repo
-    filas, cambios = [], []
+    base = []                            # la cadena como está en la base al empezar
+    semillas = {}                        # modo -> (nombres, variable): la primera vez sale de la variable
     if repo is not None:
         try:
-            filas = repo.modelos_ia()
+            base = repo.modelos_ia()
         except Exception as e:
             print(f"[WARN] No se pudo leer la cadena de la base ({type(e).__name__}): el chequeo solo informa.")
             repo = None
@@ -126,8 +99,8 @@ def main(argv=None, repo=_AUTO, leer_precios=precios_openrouter) -> int:
     resultados = []
     avisos = []                          # van arriba de la tabla del resumen
     for modo in modos:
-        if repo is not None and cadena_ia.orden(filas, modo):
-            nombres = cadena_ia.orden(filas, modo)
+        if repo is not None and cadena_ia.orden(base, modo):
+            nombres = cadena_ia.orden(base, modo)
         else:
             variable = LISTAS[modo]
             texto = get_setting(variable)
@@ -141,9 +114,7 @@ def main(argv=None, repo=_AUTO, leer_precios=precios_openrouter) -> int:
                 continue
             nombres = [m.etiqueta for m in leer_lista(texto, get_setting("GEMINI_MODEL"))]
             if repo is not None and nombres:
-                nuevas, iniciales = cadena_ia.semilla(modo, nombres, variable)
-                filas += nuevas
-                cambios += iniciales
+                semillas[modo] = (nombres, variable)
         modelos = leer_lista(", ".join(nombres), get_setting("GEMINI_MODEL"))
         print(f">>> Lista {modo}: {', '.join(m.etiqueta for m in modelos)}")
         for m in modelos:
@@ -155,12 +126,29 @@ def main(argv=None, repo=_AUTO, leer_precios=precios_openrouter) -> int:
 
     candidatos = []
     guardado_ok = True
+    filas, cambios = [], []
     if repo is not None:
         ahora = datetime.now(timezone.utc)
-        filas = cadena_ia.agregar_candidatos(filas, modos)
-        filas, acomodos, necesitan = cadena_ia.aplicar_resultados(filas, resultados, ahora)
-        cambios += acomodos
+
+        def acomodar(cadena_base, probados_por_modo):
+            """La cadena nueva a partir de `cadena_base` y los resultados de esta corrida."""
+            nuevas_filas, nuevos_cambios = list(cadena_base), []
+            for m, (nombres, variable) in semillas.items():
+                if not cadena_ia.orden(nuevas_filas, m):
+                    iniciales, cambios_semilla = cadena_ia.semilla(m, nombres, variable)
+                    nuevas_filas += iniciales
+                    nuevos_cambios += cambios_semilla
+            nuevas_filas = cadena_ia.agregar_candidatos(nuevas_filas, modos)
+            nuevas_filas, acomodos, nec = cadena_ia.aplicar_resultados(nuevas_filas, resultados, ahora)
+            nuevos_cambios += acomodos
+            for m, probados in probados_por_modo.items():
+                nuevas_filas, entradas = cadena_ia.colocar_candidatos(nuevas_filas, m, nec.get(m) or [], probados, ahora)
+                nuevos_cambios += entradas
+            return nuevas_filas, nuevos_cambios, nec
+
+        filas, cambios, necesitan = acomodar(base, {})
         permitido = permitido_con(leer_precios)
+        probados_por_modo = {}
         for modo in modos:
             faltan = necesitan.get(modo) or []
             if not faltan:
@@ -171,12 +159,20 @@ def main(argv=None, repo=_AUTO, leer_precios=precios_openrouter) -> int:
                     break
                 print(f">>> Candidato {modo}: {nombre}")
                 probados.append(probar(leer_lista(nombre)[0], modo))
-            filas, entradas = cadena_ia.colocar_candidatos(filas, modo, faltan, probados, ahora)
-            cambios += entradas
+            probados_por_modo[modo] = probados
             candidatos += probados
+        filas, cambios, _ = acomodar(base, probados_por_modo)
+        guardada = {}
+
+        def recalcular(frescas):
+            # Con la tabla bloqueada: si desde el panel cambiaron algo mientras corría, se parte de eso
+            guardada["filas"], guardada["cambios"], _ = acomodar(frescas, probados_por_modo)
+            return guardada["filas"], guardada["cambios"]
         try:
             repo.guardar_chequeo_ia(os.getenv("GITHUB_RUN_ID"), filas,
-                                    [cadena_ia.fila_chequeo(r) for r in resultados + candidatos], cambios)
+                                    [cadena_ia.fila_chequeo(r) for r in resultados + candidatos], cambios,
+                                    recalcular=recalcular)
+            filas, cambios = guardada.get("filas", filas), guardada.get("cambios", cambios)
         except Exception as e:
             guardado_ok = False
             print(f"::error::No se pudo guardar la cadena en la base ({type(e).__name__}): queda la de ayer."
