@@ -176,9 +176,13 @@ def get_processor():
     from src.settings import Settings
     from src.logic.modelos_ia import usar_cadena_de
     from src.logic.processor import TransactionProcessor
+    from src.logic import precio_momento
     repo = get_repositorio()
     usar_cadena_de(repo)   # la cadena de la app sale de la base (modelos_ia); si no responde, MODELOS_IA_APP
-    return TransactionProcessor(Settings(), rapido=True, medidor=repo.registrar_llamada_ia)
+    processor = TransactionProcessor(Settings(), rapido=True, medidor=repo.registrar_llamada_ia)
+    # "compré 0.01 BTC" sin monto: unidades × precio del momento (src/logic/precio_momento.py)
+    processor.precio_al_momento = precio_momento.crear(get_servicio_precios())
+    return processor
 
 
 def _pendientes(repo, cliente):
@@ -811,28 +815,36 @@ def main():
 
     with tab3:
         st.subheader("Historial")
-        raw_tx = analytics.get_recent_transactions(500)
-        if raw_tx.empty:
-            st.info("Todavía no hay movimientos.")
-        else:
-            # Lo que importa primero (en el celular entra sin deslizar); el resto, a la derecha
-            principales = ["Fecha_Movimiento", "Descripción", "Monto", "Categoría"]
-            extra = [c for c in ("Tipo_Activo", "Simbolo", "Cantidad_Activo") if c in raw_tx.columns]
-            tabla = raw_tx[principales + extra].copy()
-            tabla["Monto"] = tabla["Monto"].map(pesos)
-            st.dataframe(
-                tabla,
-                width="stretch",
-                hide_index=True,
-                column_config={
-                    "Fecha_Movimiento": st.column_config.DateColumn("Fecha", format="DD/MM/YY", width="small"),
-                    "Descripción": st.column_config.TextColumn("Descripción", width="medium"),
-                    "Monto": st.column_config.TextColumn("Monto", width="small"),
-                    "Tipo_Activo": st.column_config.TextColumn("Activo"),
-                    "Simbolo": st.column_config.TextColumn("Símbolo"),
-                    "Cantidad_Activo": st.column_config.TextColumn("Cantidad"),
-                },
-            )
+        repo_hist, cliente_hist = get_repositorio(), st.session_state['cliente']
+        if hasattr(repo_hist, "como_usuario") and getattr(cliente_hist, "id", None):
+            # Con la base: editar y borrar desde la tabla (src/ui/historial.py)
+            from src.logic.edicion import categorias_validas
+            from src.ui.historial import render_historial
+            render_historial(repo_hist, cliente_hist, categorias_validas(get_processor().config),
+                             al_cambiar=_load_data_cached.clear)
+        else:  # Google Sheets: solo la tabla
+            raw_tx = analytics.get_recent_transactions(500)
+            if raw_tx.empty:
+                st.info("Todavía no hay movimientos.")
+            else:
+                # Lo que importa primero (en el celular entra sin deslizar); el resto, a la derecha
+                principales = ["Fecha_Movimiento", "Descripción", "Monto", "Categoría"]
+                extra = [c for c in ("Tipo_Activo", "Simbolo", "Cantidad_Activo") if c in raw_tx.columns]
+                tabla = raw_tx[principales + extra].copy()
+                tabla["Monto"] = tabla["Monto"].map(pesos)
+                st.dataframe(
+                    tabla,
+                    width="stretch",
+                    hide_index=True,
+                    column_config={
+                        "Fecha_Movimiento": st.column_config.DateColumn("Fecha", format="DD/MM/YY", width="small"),
+                        "Descripción": st.column_config.TextColumn("Descripción", width="medium"),
+                        "Monto": st.column_config.TextColumn("Monto", width="small"),
+                        "Tipo_Activo": st.column_config.TextColumn("Activo"),
+                        "Simbolo": st.column_config.TextColumn("Símbolo"),
+                        "Cantidad_Activo": st.column_config.TextColumn("Cantidad"),
+                    },
+                )
     
     with tab4:
         st.subheader("Gestión de Patrimonio e Inversiones")

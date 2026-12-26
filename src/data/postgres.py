@@ -23,7 +23,7 @@ from typing import Any, Dict, Iterator, List, Optional
 
 import pytz
 
-from src.data.base import (COLUMNAS_FILA, CambioModelo, CargaPendiente, Cliente, FilaModelo, LimitePendientes, Meta, PendienteYaTomada,
+from src.data.base import (COLUMNAS_FILA, CambioModelo, CargaPendiente, CargaRepetida, Cliente, FilaModelo, LimitePendientes, Meta, PendienteYaTomada,
                            RepositorioDatos, UsuarioNoHabilitado, numero_de_celda)
 
 TZ = pytz.timezone("America/Argentina/Buenos_Aires")
@@ -72,6 +72,10 @@ def fila_a_parametros(fila: List[Any]) -> Dict[str, Any]:
     # Hora real de carga (Apps Script); si no está, la de procesamiento (filas viejas / sin marca)
     cargado = valores["Cargado_En"] if not _vacio(valores["Cargado_En"]) else valores["Fecha_Registro"]
     texto = None if _vacio(valores["Texto_Original"]) else str(valores["Texto_Original"]).strip()
+    fuente = None if _vacio(valores["Precio_Fuente"]) else str(valores["Precio_Fuente"]).strip()[:120]
+    cotizado = None if (fuente is None or _vacio(valores["Precio_Cotizado_En"])) else (
+        valores["Precio_Cotizado_En"] if isinstance(valores["Precio_Cotizado_En"], datetime)
+        else datetime.fromisoformat(str(valores["Precio_Cotizado_En"]).strip()))
     simbolo = None if (tipo_activo is None or _vacio(valores["Simbolo"])) else str(valores["Simbolo"]).strip().upper()
     return {
         "simbolo": simbolo,
@@ -84,6 +88,8 @@ def fila_a_parametros(fila: List[Any]) -> Dict[str, Any]:
         "tipo_activo": tipo_activo,
         "cantidad": _numero(valores["Cantidad_Activo"]) if tipo_activo else None,
         "cotizacion": _numero(valores["Cotizacion_Compra"]) if tipo_activo else None,
+        "precio_fuente": fuente if cotizado is not None else None,   # van juntos o ninguno (check de la base)
+        "precio_cotizado_en": cotizado,
     }
 
 
@@ -144,38 +150,43 @@ class RepositorioPostgres(RepositorioDatos):
         return vista
 
     @contextmanager
-    def _tx(self) -> Iterator[Any]:
-        """Una transacción: si algo falla, no se guarda nada."""
+    def _tx(self, sistema: bool = False) -> Iterator[Any]:
+        """Una transacción: si algo falla, no se guarda nada.
+        sistema=True: tablas sin datos de usuario (precios, llamadas_ia, cadena, contadores): siempre como
+        postgres, también en la vista como_usuario (econo_app no tiene permisos sobre ellas)."""
+        usuario = None if sistema else self._usuario_id
         import psycopg
         from psycopg.rows import dict_row
         if self._conexion is not None:
             with self._conexion.transaction():
                 with self._conexion.cursor(row_factory=dict_row) as cur:
-                    self._entrar_como_usuario(cur)
+                    self._entrar_como_usuario(cur, usuario)
                     yield cur
                     # Adentro de una transacción ajena (tests) el SET LOCAL duraría hasta el final de
                     # esa transacción: se vuelve a postgres a mano. Si hubo un error, el rollback lo deshace solo.
-                    self._salir_del_usuario(cur)
+                    self._salir_del_usuario(cur, usuario)
             return
         if self._pool is not None:
             with self._pool.connection() as conn:       # transacción propia: commit al salir, rollback si falla
                 with conn.cursor(row_factory=dict_row) as cur:
-                    self._entrar_como_usuario(cur)
+                    self._entrar_como_usuario(cur, usuario)
                     yield cur
             return
         with psycopg.connect(self._dsn, connect_timeout=20) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
-                self._entrar_como_usuario(cur)
+                self._entrar_como_usuario(cur, usuario)
                 yield cur
 
-    def _entrar_como_usuario(self, cur) -> None:
-        if self._usuario_id is None:
+    @staticmethod
+    def _entrar_como_usuario(cur, usuario: Optional[int]) -> None:
+        if usuario is None:
             return
         cur.execute("set local role econo_app")
-        cur.execute("select set_config('app.usuario_id', %s, true)", (str(self._usuario_id),))
+        cur.execute("select set_config('app.usuario_id', %s, true)", (str(usuario),))
 
-    def _salir_del_usuario(self, cur) -> None:
-        if self._usuario_id is None:
+    @staticmethod
+    def _salir_del_usuario(cur, usuario: Optional[int]) -> None:
+        if usuario is None:
             return
         cur.execute("reset role")
         cur.execute("select set_config('app.usuario_id', '', true)")
@@ -325,6 +336,76 @@ class RepositorioPostgres(RepositorioDatos):
             r = cur.fetchone()
             return dict(r) if r else None
 
+    def estado_envio(self, clave_envio: str) -> Optional[Dict[str, Any]]:
+        """Qué pasó con un envío (por su clave): None si nunca llegó."""
+        self._solo_usuario()
+        with self._tx() as cur:
+            cur.execute("select id, estado, movimientos, ultimo_error from cargas_pendientes where clave_envio = %s",
+                        (clave_envio,))
+            r = cur.fetchone()
+            return dict(r) if r else None
+
+    def guardar_carga(self, cliente: Cliente, filas: List[List[Any]], meta: Optional[Meta], clave_envio: str,
+                      texto: str, cargado_en: datetime, origen: str = "api") -> List[int]:
+        """Movimientos y meta de una carga ya procesada, en una sola transacción, con su clave de envío
+        anotada como 'procesada': si llega dos veces, la segunda no guarda nada (CargaRepetida)."""
+        import psycopg
+        if meta:
+            self._validar_meta(meta)
+        usuario_id = self._id(cliente)
+        try:
+            with self._tx() as cur:
+                cur.execute("insert into cargas_pendientes (usuario_id, clave_envio, origen, texto, cargado_en, estado, "
+                            "procesada_en, movimientos, avisada) values (%s, %s, %s, %s, %s, 'procesada', now(), %s, true) "
+                            "on conflict (clave_envio) do nothing returning id",
+                            (usuario_id, clave_envio, origen, texto, cargado_en, len(filas)))
+                if cur.fetchone() is None:
+                    raise CargaRepetida()
+                ids = self._insertar_movimientos(cur, usuario_id, filas, origen)
+                if meta:
+                    self._insertar_meta(cur, usuario_id, meta)
+                return ids
+        except psycopg.errors.UniqueViolation:     # otro pedido con la misma clave ganó de mano
+            raise CargaRepetida() from None
+
+    def editar_movimiento(self, movimiento_id: int, operar) -> Optional[Dict[str, Any]]:
+        """operar(actual) -> (cambios {columna: valor}, bloqueo o None). bloqueo = {concepto, categoria, tipo,
+        descripcion}: la palabra del texto original queda bloqueada en el diccionario del usuario
+        (corrigió lo que había respondido la IA). Todo en una transacción. None: el movimiento no es suyo o no existe."""
+        usuario_id = self._solo_usuario()
+        with self._tx() as cur:
+            cur.execute(f"select {self.CAMPOS_API} from movimientos where id = %s for update", (movimiento_id,))
+            actual = cur.fetchone()
+            if actual is None:
+                return None
+            cambios, bloqueo = operar(dict(actual))
+            if cambios:
+                columnas = list(cambios)
+                cur.execute("update movimientos set " + ", ".join(f"{c} = %s" for c in columnas) +
+                            ", editado_en = now() where id = %s", [cambios[c] for c in columnas] + [movimiento_id])
+            if bloqueo:
+                cur.execute("insert into jerga (usuario_id, concepto, categoria, tipo, descripcion, estado, observaciones, "
+                            "conflicto) values (%s, %(concepto)s, %(categoria)s, %(tipo)s, %(descripcion)s, 'bloqueada', 0, "
+                            "'corregido por el usuario') on conflict (usuario_id, concepto) do update set "
+                            "estado = 'bloqueada', conflicto = 'corregido por el usuario', actualizada_en = now()"
+                            .replace("%s", "%(usuario_id)s", 1), {**bloqueo, "usuario_id": usuario_id})
+            cur.execute(f"select {self.CAMPOS_API} from movimientos where id = %s", (movimiento_id,))
+            return dict(cur.fetchone())
+
+    def borrar_movimiento(self, movimiento_id: int) -> bool:
+        self._solo_usuario()
+        with self._tx() as cur:
+            cur.execute("delete from movimientos where id = %s", (movimiento_id,))   # RLS: solo los propios
+            return cur.rowcount == 1
+
+    def guardar_meta_api(self, meta: Meta) -> Dict[str, Any]:
+        usuario_id = self._solo_usuario()
+        self._validar_meta(meta)
+        with self._tx() as cur:
+            self._insertar_meta(cur, usuario_id, meta)
+            cur.execute("select nombre, monto_objetivo, fecha_objetivo, creada_en from metas where activa")
+            return dict(cur.fetchone())
+
     # ---------- Movimientos ----------
     def leer_movimientos(self, cliente: Cliente) -> List[Dict[str, Any]]:
         usuario_id = self._id(cliente)
@@ -342,9 +423,9 @@ class RepositorioPostgres(RepositorioDatos):
             self._insertar_movimientos(cur, usuario_id, filas, origen)
 
     @staticmethod
-    def _insertar_movimientos(cur, usuario_id: int, filas: List[List[Any]], origen: str) -> None:
+    def _insertar_movimientos(cur, usuario_id: int, filas: List[List[Any]], origen: str) -> List[int]:
         if not filas:
-            return
+            return []
         if origen not in ORIGENES:
             raise ValueError(f"origen '{origen}' no válido. Opciones: {', '.join(ORIGENES)}.")
         parametros = [{**fila_a_parametros(f), "usuario_id": usuario_id, "origen": origen} for f in filas]
@@ -353,11 +434,21 @@ class RepositorioPostgres(RepositorioDatos):
             raise ValueError("Hay un movimiento sin monto (o con monto 0): no se guarda nada.")
         cur.executemany(
             "insert into movimientos (usuario_id, cargado_en, fecha_movimiento, descripcion, categoria, "
-            "monto, tipo_activo, simbolo, cantidad, cotizacion, texto_original, origen) values (%(usuario_id)s, "
+            "monto, tipo_activo, simbolo, cantidad, cotizacion, texto_original, origen, precio_fuente, "
+            "precio_cotizado_en) values (%(usuario_id)s, "
             "%(cargado_en)s, %(fecha_movimiento)s, %(descripcion)s, %(categoria)s, %(monto)s, "
-            "%(tipo_activo)s, %(simbolo)s, %(cantidad)s, %(cotizacion)s, %(texto_original)s, %(origen)s)",
-            parametros,
+            "%(tipo_activo)s, %(simbolo)s, %(cantidad)s, %(cotizacion)s, %(texto_original)s, %(origen)s, "
+            "%(precio_fuente)s, %(precio_cotizado_en)s) returning id",
+            parametros, returning=True,
         )
+        ids = []
+        while True:
+            fila = cur.fetchone()
+            if fila:
+                ids.append(fila["id"])
+            if not cur.nextset():
+                break
+        return ids
 
     # ---------- Metas ----------
     def leer_meta(self, cliente: Cliente) -> Optional[Meta]:
@@ -563,7 +654,7 @@ class RepositorioPostgres(RepositorioDatos):
     def registrar_llamada_ia(self, datos: Dict[str, Any]) -> None:
         valores = {c: datos.get(c) for c in self.CAMPOS_LLAMADA}
         valores["intento"] = valores["intento"] or 1
-        with self._tx() as cur:
+        with self._tx(sistema=True) as cur:
             cur.execute(
                 "insert into llamadas_ia (proveedor, modelo, modo, tarea, intento, duracion_ms, ok, json_valido, error, "
                 "conexion_ms, respuesta_ms) "
@@ -577,7 +668,7 @@ class RepositorioPostgres(RepositorioDatos):
                      "lista_despues", "autor", "cadena_antes", "cadena_despues", "revertido_en", "revertido_por")
 
     def cadena_modelos_ia(self, modo: str) -> List[str]:
-        with self._tx() as cur:
+        with self._tx(sistema=True) as cur:
             cur.execute("select modelo from modelos_ia where modo = %s and estado in ('activo', 'fallando') "
                         "order by estado <> 'activo', posicion", (modo,))
             return [r["modelo"] for r in cur.fetchall()]
@@ -587,7 +678,7 @@ class RepositorioPostgres(RepositorioDatos):
         return [FilaModelo(**r) for r in cur.fetchall()]
 
     def modelos_ia(self) -> List[FilaModelo]:
-        with self._tx() as cur:
+        with self._tx(sistema=True) as cur:
             return self._leer_modelos(cur)
 
     @staticmethod
@@ -702,13 +793,13 @@ class RepositorioPostgres(RepositorioDatos):
 
     def usar_jerga(self, ids: List[int]) -> None:
         if ids:
-            with self._tx() as cur:
+            with self._tx(sistema=True) as cur:
                 cur.executemany("update jerga set usos = usos + 1, ultimo_uso = now() where id = %s",
                                 [(i,) for i in ids])
 
     def contar_jerga(self, fecha: Any, modo: str, contadores: Dict[str, int]) -> None:
         cols = self.CONTADORES_JERGA
-        with self._tx() as cur:
+        with self._tx(sistema=True) as cur:
             cur.execute("insert into jerga_diaria (fecha, modo, " + ", ".join(cols) + ") values (%s, %s, " +
                         ", ".join(["%s"] * len(cols)) + ") on conflict (fecha, modo) do update set " +
                         ", ".join(f"{c} = jerga_diaria.{c} + excluded.{c}" for c in cols),
@@ -783,7 +874,7 @@ class RepositorioPostgres(RepositorioDatos):
     def guardar_precios(self, cotizaciones: List[Any]) -> None:
         if not cotizaciones:
             return
-        with self._tx() as cur:
+        with self._tx(sistema=True) as cur:
             cur.executemany(
                 "insert into precios (clase, simbolo, precio, fuente, punta, cotizado_en) "
                 "values (%s, %s, %s, %s, %s, %s) "
@@ -795,7 +886,7 @@ class RepositorioPostgres(RepositorioDatos):
     def ultimos_precios(self, claves: List[Any], desde: Any) -> List[Dict[str, Any]]:
         if not claves:
             return []
-        with self._tx() as cur:
+        with self._tx(sistema=True) as cur:
             cur.execute(
                 "select clase, simbolo, precio, fuente, punta, cotizado_en from precios "
                 "where (clase, simbolo) in (select * from unnest(%s::text[], %s::text[])) and cotizado_en >= %s",

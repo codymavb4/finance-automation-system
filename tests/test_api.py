@@ -207,7 +207,8 @@ def con(tok):
 
 
 def test_salud_sin_token(cliente):
-    assert cliente.get("/salud").json() == {"estado": "ok", "version": "0.1.0"}
+    from src.api.main import VERSION
+    assert cliente.get("/salud").json() == {"estado": "ok", "version": VERSION}
 
 
 @pytest.mark.parametrize("ruta", ["/yo", "/movimientos", "/movimientos/10", "/metas/actual", "/patrimonio"])

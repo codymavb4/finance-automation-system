@@ -9,7 +9,7 @@ Tests de la versión Postgres de la capa de datos (Fase 3, Paso 2b).
 """
 import os
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -753,3 +753,90 @@ def test_la_api_contra_la_base_no_mezcla_usuarios(repo):
     assert cliente.get(f"/movimientos/{rb['movimientos'][0]['id']}",
                        headers=con(token(sub="uid-api-a", email="api-a@prueba.invalid"))).status_code == 404
     assert cliente.get("/salud").json()["estado"] == "ok"
+
+
+# ---------- API, segunda parte: carga, editar, borrar y meta (con seguridad por fila) ----------
+FILA_API = ["2026-12-27 10:00:00", "2026-12-27", "Compra BTC", "Ahorro e Inversion", -950000.0, "2026-12", "Crypto",
+            0.01, 95000000.0, "BTC", "2026-12-27 10:00:00", "compré 0.01 BTC", "CriptoYa, 10:03",
+            "2026-12-27T13:03:00+00:00"]
+
+
+@db
+def test_guardar_carga_con_clave_y_precio_una_sola_vez(repo):
+    from uuid import uuid4
+
+    from src.data.base import CargaRepetida, Cliente
+    a, b = _dos_usuarios(repo)
+    va = repo.como_usuario(a)
+    cliente = Cliente("api-a@prueba.invalid", id=a)
+    clave = str(uuid4())
+    ids = va.guardar_carga(cliente, [FILA_API], None, clave, "compré 0.01 BTC", datetime(2026, 12, 27, 13, tzinfo=timezone.utc))
+    m = va.movimiento_api(ids[0])
+    assert (m["precio_fuente"], m["origen"], float(m["cantidad"])) == ("CriptoYa, 10:03", "api", 0.01)
+    assert va.estado_envio(clave)["estado"] == "procesada"
+    with pytest.raises(CargaRepetida):
+        va.guardar_carga(cliente, [FILA_API], None, clave, "x", datetime(2026, 12, 27, tzinfo=timezone.utc))
+    assert len(va.movimientos_api(tipo="inversion")) == 1
+    assert repo.como_usuario(b).estado_envio(clave) is None                       # la clave de A no la ve B
+
+
+@db
+def test_editar_bloquea_la_palabra_y_no_toca_lo_ajeno(repo):
+    from src.logic.edicion import editar_con
+    a, b = _dos_usuarios(repo)
+    va, vb = repo.como_usuario(a), repo.como_usuario(b)
+    with repo._tx() as cur:
+        cur.execute("update movimientos set texto_original = 'birra 15000', categoria = 'Supermercado' "
+                    "where usuario_id = %s and monto < 0", (a,))
+    gasto = va.movimientos_api(tipo="gasto")[0]["id"]
+    fila = editar_con(va, gasto, {"categoria": "Salidas"}, {"Supermercado", "Salidas"})
+    assert fila["categoria"] == "Salidas" and fila["editado_en"] is not None
+    with repo._tx() as cur:
+        cur.execute("select usuario_id, estado, categoria from jerga where concepto = 'birra' and usuario_id = %s", (a,))
+        assert dict(cur.fetchone()) == {"usuario_id": a, "estado": "bloqueada", "categoria": "Salidas"}
+    assert editar_con(vb, gasto, {"descripcion": "hackeado"}, set()) is None      # el de A no existe para B
+    assert vb.borrar_movimiento(gasto) is False
+    assert va.borrar_movimiento(gasto) is True and va.movimiento_api(gasto) is None
+
+
+@db
+def test_meta_por_la_api_y_tablas_del_sistema_desde_la_vista(repo):
+    from src.data.base import Meta
+    a, b = _dos_usuarios(repo)
+    va = repo.como_usuario(a)
+    nueva = va.guardar_meta_api(Meta("Viaje", 500000, "2027-06-01"))
+    assert nueva["nombre"] == "Viaje" and va.meta_api()["nombre"] == "Viaje"
+    with repo._tx() as cur:
+        cur.execute("select count(*) as n from metas where usuario_id = %s", (a,))
+        assert cur.fetchone()["n"] == 2                                            # la anterior queda de historial
+    # Desde la vista del usuario, lo del sistema sigue andando (va como postgres)
+    va.registrar_llamada_ia({"proveedor": "groq", "modelo": "x", "modo": "app", "tarea": "parse", "intento": 1,
+                             "duracion_ms": 10, "ok": True, "json_valido": True, "error": None})
+    assert isinstance(va.cadena_modelos_ia("app"), list)
+    va.contar_jerga(date(2026, 12, 27), "sombra", {"movimientos": 1})
+
+
+@db
+def test_cargar_por_la_api_contra_la_base(repo):
+    from uuid import uuid4
+
+    from fastapi.testclient import TestClient
+
+    from src.api.main import crear_app
+    from tests.test_api import con, token, verificador
+    from tests.test_api_carga import Procesador
+    a, b = _dos_usuarios(repo)
+    cliente = TestClient(crear_app(repo=repo, verificador=verificador(), procesador=lambda: Procesador(filas=[FILA_API])))
+    h = con(token(sub="uid-api-a", email="api-a@prueba.invalid"))
+    clave = str(uuid4())
+    r = cliente.post("/cargas", json={"texto": "compré 0.01 BTC", "clave_envio": clave}, headers=h)
+    assert r.status_code == 201, r.text
+    nuevo = r.json()["movimientos"][0]
+    assert nuevo["precio_fuente"] == "CriptoYa, 10:03"
+    assert "monto calculado con el precio de CriptoYa, 10:03" in r.json()["confirmacion"][0]
+    assert cliente.post("/cargas", json={"texto": "compré 0.01 BTC", "clave_envio": clave}, headers=h).json()["estado"] == "repetida"
+    r = cliente.patch(f"/movimientos/{nuevo['id']}", json={"monto": -1000000}, headers=h)
+    assert r.status_code == 200 and r.json()["precio_fuente"] is None and r.json()["cotizacion"] == 100000000
+    hb = con(token(sub="uid-api-b", email="api-b@prueba.invalid"))
+    assert cliente.delete(f"/movimientos/{nuevo['id']}", headers=hb).status_code == 404
+    assert cliente.delete(f"/movimientos/{nuevo['id']}", headers=h).status_code == 204

@@ -102,6 +102,9 @@ class TransactionProcessor:
         self.tz = config.TIMEZONE
         self.llm_parser = LLMTransactionParser(config, rapido=rapido, medidor=medidor)
         self.dolar_service = DolarMarketService()
+        # Compra sin monto ("compré 0.01 BTC"): (clase, símbolo, hora de carga) -> PrecioMomento o None.
+        # Solo la carga en el momento (app y API) lo usa; el bot nocturno no (src/logic/precio_momento.py).
+        self.precio_al_momento = None
 
     # ---------- Fechas ----------
     def _now(self) -> datetime:
@@ -346,6 +349,7 @@ class TransactionProcessor:
             return valor
 
         clase = activo_por_simbolo(tipo_activo)
+        precio = None   # PrecioMomento si el monto lo calculó la app
         if clase is None:
             # Dólares: la cantidad son USD y la cotización es el tipo de cambio
             rate_type = res.get("rate_type")
@@ -370,6 +374,10 @@ class TransactionProcessor:
                 unidades * precio_unitario if unidades and precio_unitario else 0.0)
             if input_currency == "USD" and total:
                 total *= tipo_de_cambio(res.get("rate_type") or TIPO_CAMBIO_POR_DEFECTO[clase])
+            if not total and unidades and simbolo and self.precio_al_momento is not None:
+                precio = self.precio_al_momento(clase, simbolo, hora_carga)
+                if precio is not None:
+                    total = unidades * precio.precio
             monto_ars = total
             cantidad = unidades
             cotizacion = monto_ars / unidades if unidades and monto_ars else None
@@ -378,12 +386,13 @@ class TransactionProcessor:
             cantidad = -abs(cantidad) if es_venta else abs(cantidad)
         return self._fila(now, mov_dt, res, categoria, monto_ars * signo,
                           tipo_activo, "" if cantidad is None else cantidad,
-                          "" if cotizacion is None else cotizacion, simbolo, hora_carga, texto)
+                          "" if cotizacion is None else cotizacion, simbolo, hora_carga, texto,
+                          precio)
 
     @staticmethod
     def _fila(now: datetime, mov_dt: datetime, res: Dict[str, Any], categoria: str, monto: float,
               tipo_activo: Any, cantidad: Any, cotizacion: Any, simbolo: str,
-              hora_carga: Optional[datetime], texto: str) -> List[Any]:
+              hora_carga: Optional[datetime], texto: str, precio=None) -> List[Any]:
         """Fila en el orden de COLUMNAS_FILA (src/data/base.py)."""
         return [
             now.strftime("%Y-%m-%d %H:%M:%S"),    # Fecha_Registro: cuándo lo procesó el bot
@@ -399,6 +408,8 @@ class TransactionProcessor:
             # Solo para la base de datos (la hoja guarda las 10 primeras):
             hora_carga.strftime("%Y-%m-%d %H:%M:%S") if hora_carga else "",  # Cargado_En: hora real de carga
             texto,                                                             # Texto_Original
+            precio.fuente if precio else "",                                   # Precio_Fuente: monto calculado
+            precio.cotizado_en.isoformat() if precio else "",                  # Precio_Cotizado_En
         ]
 
     def _extract_meta(self, row: List[Any]) -> Optional[List[str]]:

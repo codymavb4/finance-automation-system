@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased] - Phase 2: FastAPI, loads and edits
+### Added
+- `POST /cargas`: free text, processed like the app's load box. Each request carries a `clave_envio` (UUID): sending it again answers "repetida" and saves nothing twice (the load is recorded in `cargas_pendientes` as processed, in the same transaction as its movements). 201 saved, 202 pending (the AI did not answer), 422 something missing, 429 too many pending loads.
+- `GET /cargas/pendientes`, `POST /cargas/{id}/reintentar` and `DELETE /cargas/{id}`.
+- `PATCH /movimientos/{id}` and `DELETE /movimientos/{id}`, only for the user's own rows (row level security). Rules in `src/logic/edicion.py`, shared with the app: an asset keeps its operation and its category, a changed amount or quantity recalculates the asset's quote, dates between 2000 and tomorrow.
+- Correcting the category or the type (expense or income) blocks the word of the original text in that user's dictionary (`jerga`, estado `bloqueada`): it is no longer learned.
+- `PUT /metas/actual`: the new goal becomes active and the previous one stays as history.
+- A purchase or sale without an amount ("compré 0.01 BTC") is completed with the price of the moment (`src/logic/precio_momento.py`): crypto, and CEDEARs while the market is open, with a price at most 30 minutes old; CEDEARs with the market closed, with the last session's close. The confirmation says so ("monto calculado con el precio de data912, cierre del viernes 25/12; si pagaste otro, editalo") and the movement stores `precio_fuente` and `precio_cotizado_en`. Without a price, the amount is missing. The nightly bot does not use it: a load processed hours later has no price of the moment.
+- Streamlit Historial: Editar and Borrar on every row, with the original text when it differs from the description. Delete asks to confirm. The dashboard updates right after saving.
+- `scripts/probar_api.py --cargar "texto" [--borrar]`: tries the load, the repeated key and an edit.
+
+### Fixed
+- Each request appeared twice in the uvicorn terminal (Streamlit adds its own handler to the uvicorn loggers); the API removes it.
+- `scripts/probar_api.py` no longer shows `SyntaxWarning: invalid escape sequence`.
+
 ## [Unreleased] - Phase 2: FastAPI, read endpoints (renumbered: was Phase 3)
 ### Added
 - `src/api/`: FastAPI app with `GET /salud`, `/yo`, `/movimientos` (date, category and type filters, keyset pages), `/movimientos/{id}`, `/metas/actual` and `/patrimonio` (holdings at real prices, reusing `patrimonio.py`). Run with `uvicorn src.api.main:app`; docs at `/docs`.

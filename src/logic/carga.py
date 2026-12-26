@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, List, Optional
 
-from src.data.base import COLUMNAS_FILA, Cliente, Meta, RepositorioDatos, meta_desde_lista
+from src.data.base import COLUMNAS_FILA, Cliente, Meta, RepositorioDatos, meta_desde_lista, numero_de_celda
 from src.logic.formato import escapar_markdown, pesos
 
 MAX_LINEAS_AVISO = 3  # en el celular, más de 3 líneas tapan el dashboard
@@ -28,6 +28,7 @@ class ResultadoCarga:
     filas: List[List[Any]] = field(default_factory=list)  # lo guardado, en el orden de COLUMNAS_FILA
     pendiente_id: Optional[int] = None   # no se procesó: quedó como carga pendiente
     cargado_en: Optional[datetime] = None
+    ids: List[int] = field(default_factory=list)   # ids de los movimientos guardados (solo con registrar_envio)
 
 
 def lineas_a_filas(texto: str, ahora: datetime) -> List[List[str]]:
@@ -54,9 +55,12 @@ def interpretar_texto(repo: RepositorioDatos, cliente: Cliente, texto: str, proc
 
 def cargar_texto(repo: RepositorioDatos, cliente: Cliente, texto: str, processor,
                  ahora: Optional[datetime] = None, modo_diccionario: Optional[str] = None,
-                 clave_envio: Optional[str] = None) -> ResultadoCarga:
-    """Procesa el texto con la IA (y el diccionario de jerga) y guarda movimientos y meta con origen 'app'.
-    clave_envio: una por envío del formulario. Con ella, si la IA o la cotización no están, queda pendiente."""
+                 clave_envio: Optional[str] = None, origen: str = "app",
+                 registrar_envio: bool = False) -> ResultadoCarga:
+    """Procesa el texto con la IA (y el diccionario de jerga) y guarda movimientos y meta con ese origen.
+    clave_envio: una por envío del formulario. Con ella, si la IA o la cotización no están, queda pendiente.
+    registrar_envio (API): movimientos, meta y la clave se guardan juntos; la misma clave dos veces no
+    guarda dos veces (CargaRepetida)."""
     from src.data.base import LimitePendientes
     from src.logic.pendientes import ESPERAS_APP_MIN, MAX_ABIERTAS, MENSAJE_LIMITE
     from src.logic.processor import ServicioNoDisponible
@@ -67,7 +71,7 @@ def cargar_texto(repo: RepositorioDatos, cliente: Cliente, texto: str, processor
         if not clave_envio or not repo.soporta_pendientes:
             raise
         try:
-            pendiente_id = repo.crear_pendiente(cliente, texto, ahora, clave_envio, origen="app",
+            pendiente_id = repo.crear_pendiente(cliente, texto, ahora, clave_envio, origen=origen,
                                                 primer_intento_en_min=ESPERAS_APP_MIN[0], max_abiertas=MAX_ABIERTAS)
         except LimitePendientes as e2:
             raise LimitePendientes(MENSAJE_LIMITE) from e2
@@ -76,8 +80,16 @@ def cargar_texto(repo: RepositorioDatos, cliente: Cliente, texto: str, processor
         return ResultadoCarga(pendiente_id=pendiente_id, cargado_en=ahora)
     resultado = ResultadoCarga(metas_sin_monto=list(getattr(processor, "metas_pendientes", [])))
 
+    if registrar_envio and clave_envio:
+        meta = meta_desde_lista(metas[-1]) if metas else None
+        resultado.ids = repo.guardar_carga(cliente, movimientos, meta, clave_envio, texto, ahora, origen=origen)
+        resultado.movimientos, resultado.filas, resultado.meta = len(movimientos), [list(f) for f in movimientos], meta
+        if diccionario is not None:
+            diccionario.confirmar()
+        return resultado
+
     if movimientos:
-        repo.guardar_movimientos(cliente, movimientos, origen="app")
+        repo.guardar_movimientos(cliente, movimientos, origen=origen)
         resultado.movimientos = len(movimientos)
         resultado.filas = [list(f) for f in movimientos]
 
@@ -99,7 +111,11 @@ def linea_movimiento(fila: List[Any]) -> str:
     if activo:
         cantidad = str(m["Cantidad_Activo"]).strip()
         partes.append(f"{activo}: {cantidad}" if cantidad else activo)
-    return " · ".join(partes)
+    linea = " · ".join(partes)
+    if str(m.get("Precio_Fuente") or "").strip():
+        quien = "cobraste" if (numero_de_celda(m["Monto"]) or 0) > 0 else "pagaste"
+        linea += f" (monto calculado con el precio de {m['Precio_Fuente']}; si {quien} otro, editalo)"
+    return linea
 
 
 def mensaje_carga(res: ResultadoCarga) -> str:

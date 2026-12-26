@@ -188,10 +188,10 @@ El objetivo es pasar de una hoja de Google por cliente, procesada una vez por d�
 **Lo que sigue, por dependencias**
 1. [ ] **API con FastAPI y seguridad por fila:** cada movimiento se procesa y se guarda al instante, con la cotización de ese momento, y el acceso a la base pasa a un rol limitado que respeta la seguridad por fila
    - [x] Lectura ([`src/api/`](src/api)): `/salud`, `/yo`, `/movimientos` (filtros y páginas), `/movimientos/{id}`, `/metas/actual` y `/patrimonio`. El usuario se identifica con el token de Firebase del mismo login de la app (firma de Google, proyecto, vencimiento y email verificado), y la primera vez se vincula por email. Cada pedido lee con el rol limitado `econo_app`: la base misma no deja ver filas de otro usuario
-   - [ ] Carga (`POST /cargas`), cargas pendientes, editar y borrar, y cambiar la meta
-   - [ ] Si se carga una compra sin monto ("compré 0.01 BTC"), completarlo con el precio de ese momento y avisarlo en la confirmación
-2. [ ] **Editar y borrar movimientos** desde la app (y que el diccionario deje de aprender de lo que el usuario corrigió)
-   - [ ] En el Historial, mostrar el texto original que escribió el usuario cuando difiere de la descripción (por ejemplo, si la IA corrigió un error de tipeo)
+   - [x] Carga (`POST /cargas`, con una clave por envío para que un pedido repetido no guarde dos veces), cargas pendientes (`GET /cargas/pendientes`, reintentar y descartar), editar y borrar (`PATCH` y `DELETE /movimientos/{id}`) y cambiar la meta (`PUT /metas/actual`)
+   - [x] Si se carga una compra sin monto ("compré 0.01 BTC"), completarlo con el precio de ese momento y avisarlo en la confirmación: cripto con un precio de hasta 30 minutos; CEDEARs con la rueda cerrada, con el cierre de la última rueda ("cierre del viernes"). Si no hay precio, falta el monto
+2. [x] **Editar y borrar movimientos** desde la app y la API. Si el usuario corrige la categoría o el tipo, la palabra queda bloqueada en su diccionario y deja de aprenderse
+   - [x] En el Historial, mostrar el texto original que escribió el usuario cuando difiere de la descripción (por ejemplo, si la IA corrigió un error de tipeo)
 3. [ ] **Reemplazar el borrador de Google Sheets y sacar Google** (Firebase Auth se queda)
    - [ ] El bot nocturno deja de leer el borrador de cada hoja: la carga pasa a la app y a la API
    - [ ] Apps Script de la marca de hora en el borrador, opción de guardar los datos en Sheets y Registro de Clientes en una hoja

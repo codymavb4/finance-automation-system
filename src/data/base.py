@@ -30,7 +30,7 @@ COLUMNAS_MOVIMIENTO = [
 ]
 # Columnas que el processor agrega al final y que solo guarda la base de datos
 # (la hoja se queda con las 10 de arriba).
-COLUMNAS_EXTRA = ["Cargado_En", "Texto_Original"]
+COLUMNAS_EXTRA = ["Cargado_En", "Texto_Original", "Precio_Fuente", "Precio_Cotizado_En"]  # precio: compra sin monto
 COLUMNAS_FILA = COLUMNAS_MOVIMIENTO + COLUMNAS_EXTRA
 
 
@@ -173,6 +173,10 @@ class UsuarioNoHabilitado(Exception):
     def __init__(self, motivo: str):
         super().__init__(motivo)
         self.motivo = motivo
+
+
+class CargaRepetida(Exception):
+    """Esa clave de envío ya se guardó (doble clic, reintento de la red): no se guarda dos veces."""
 
 
 class CadenaCambio(Exception):

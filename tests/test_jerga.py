@@ -389,7 +389,8 @@ ASADO = {**gasto(0, "Asado", 2000), "categoria": "Varios", "correcciones": [{"de
 def test_correccion_segura_aprende_la_palabra_corregida_y_guarda_el_original():
     repo = RepoMem()
     res, _ = cargar(repo, "asafo 2000", [ASADO], "sombra")
-    assert res.filas[0][2] == "Asado" and res.filas[0][-1] == "asafo 2000"   # descripción corregida, texto como vino
+    from src.data.base import COLUMNAS_FILA
+    assert res.filas[0][2] == "Asado" and res.filas[0][COLUMNAS_FILA.index("Texto_Original")] == "asafo 2000"   # descripción corregida, texto como vino
     assert (7, "asado") in repo.filas and (7, "asafo") not in repo.filas
 
 
