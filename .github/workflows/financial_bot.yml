@@ -2,7 +2,7 @@ name: Financial Automation Bot
 
 # Arranca cuando termina el chequeo de modelos (que acomoda la cadena en la base), así no depende
 # de la hora del cron. Plan B: si el chequeo no corrió, a las 06:43 de Argentina.
-# En los dos disparos automáticos, el job "control" frena el bot si ya corrió en las últimas 20 h
+# En los dos disparos automáticos, el job "control" frena el bot si ya corrió en las últimas 12 h
 # (scripts/bot_ya_corrio.py): un chequeo atrasado no dispara un segundo bot.
 on:
   workflow_run: # solo con el workflow del chequeo que está en main
@@ -11,7 +11,7 @@ on:
   schedule:
     # GitHub usa UTC: '43 9 * * *' = 06:43 en Argentina. Minuto impar: los horarios en punto se atrasan más.
     - cron: '43 9 * * *'
-  workflow_dispatch: # a mano: corre siempre, sin el control de las 20 h
+  workflow_dispatch: # a mano: corre siempre, sin el control de las 12 h
 
 concurrency:
   group: bot-nocturno
@@ -37,7 +37,7 @@ jobs:
       - name: Install requests
         run: pip install requests
 
-      - name: ¿Ya corrió en las últimas 20 horas?
+      - name: ¿Ya corrió en las últimas 12 horas?
         id: control
         env:
           GITHUB_TOKEN: ${{ github.token }}

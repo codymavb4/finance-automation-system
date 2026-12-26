@@ -9,7 +9,7 @@
 
 ### Changed
 - The app and the bot read their chain from the database (cached for 10 minutes in the app). If the database does not answer, the app uses `MODELOS_IA_APP` (or `MODELOS_IA` if it is empty) and the bot uses `MODELOS_IA`.
-- The nightly bot starts when the check finishes (`workflow_run`) instead of at a fixed time, with a fallback schedule at 06:43 (Argentina). In both automatic triggers it does not run if it already ran automatically in the last 20 hours. The check runs at 00:17 (Argentina). The bot no longer runs on pushes to `develop`.
+- The nightly bot starts when the check finishes (`workflow_run`) instead of at a fixed time, with a fallback schedule at 06:43 (Argentina). In both automatic triggers it does not run if it already ran automatically in the last 12 hours. The check runs at 00:17 (Argentina). The bot no longer runs on pushes to `develop`.
 
 ## [Unreleased] - Phase 3: pending loads, retries and failures (self-healing AI, part 4b)
 ### Added

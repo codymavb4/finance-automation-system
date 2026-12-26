@@ -374,7 +374,7 @@ def test_el_log_del_chequeo_no_muestra_claves(monkeypatch, tmp_path, capsys):
     assert "gsk_clave_secreta" not in salida and "pw@h" not in salida
 
 
-# ---------- El bot no corre dos veces en 20 horas ----------
+# ---------- El bot no corre dos veces en 12 horas ----------
 YA = script("bot_ya_corrio")
 AHORA_BOT = datetime(2026, 12, 27, 4, 0, tzinfo=timezone.utc)
 
@@ -393,6 +393,8 @@ def test_bot_ya_corrio():
     assert ya([corrida(1, 3)]) == 1                                   # chequeo atrasado: no otro bot
     assert ya([corrida(1, 3, conclusion="failure")]) == 1              # corrió (con error): ya contó la noche
     assert ya([corrida(1, 3, conclusion=None, status="in_progress")]) == 1
+    assert ya([corrida(1, 11.5)]) == 1                                 # dentro de las 12 h
+    assert ya([corrida(1, 13)]) is None                                # pasaron más de 12 h
     assert ya([corrida(1, 21)]) is None                                # ayer
     assert ya([corrida(1, 3, conclusion="skipped")]) is None           # lo frenó el control
     assert ya([corrida(1, 3, conclusion="cancelled")]) is None
@@ -411,7 +413,7 @@ def test_control_escribe_la_salida_y_a_mano_siempre_corre(monkeypatch, tmp_path)
     def pedir(ruta):
         if ruta.endswith("/jobs"):
             return {"jobs": corridas[0]["_jobs"]}
-        assert "created=%3E%3D2026-12-26T08:00:00Z" in ruta
+        assert "created=%3E%3D2026-12-26T16:00:00Z" in ruta           # 12 h antes de las 04:00 UTC
         return {"workflow_runs": corridas}
     YA.main(AHORA_BOT, pedir)
     assert salida.read_text().strip() == "correr=false"
@@ -448,3 +450,17 @@ def test_el_nombre_del_chequeo_coincide_con_el_disparo_del_bot():
     chequeo = open(os.path.join(RAIZ, ".github", "workflows", "chequeo_ia.yml"), encoding="utf-8").read()
     assert chequeo.splitlines()[0] == "name: Chequeo de modelos de IA"
     assert "  run-automation:" in leer_workflow("financial_bot.yml") and YA.JOB == "run-automation"
+
+
+def test_el_bot_de_la_manana_no_frena_el_de_la_noche_siguiente():
+    """26/12: el bot corrió a las 06:50 (ART) por el horario viejo; el encadenado de esa noche (~00:40)
+    tiene que correr. Y el plan B (06:43) tiene que frenarse si el encadenado ya corrió."""
+    assert YA.HORAS == 12
+    manana = datetime(2026, 12, 26, 9, 50, tzinfo=timezone.utc)        # 06:50 en Argentina
+    noche = datetime(2026, 12, 27, 3, 40, tzinfo=timezone.utc)         # 00:40 en Argentina
+    plan_b = datetime(2026, 12, 27, 9, 43, tzinfo=timezone.utc)        # 06:43 en Argentina
+    trabajos = lambda i: [{"name": "run-automation", "conclusion": "success", "status": "completed"}]
+    de_manana = {"id": 1, "event": "schedule", "created_at": manana.isoformat()}
+    encadenado = {"id": 2, "event": "workflow_run", "created_at": noche.isoformat()}
+    assert YA.ya_corrio([de_manana], trabajos, 2, noche) is None            # corre esta noche
+    assert YA.ya_corrio([encadenado, de_manana], trabajos, 3, plan_b) == 2  # el plan B no repite

@@ -1,5 +1,5 @@
 """
-¿Ya corrió el bot nocturno en las últimas 20 horas? Lo usa .github/workflows/financial_bot.yml
+¿Ya corrió el bot nocturno en las últimas 12 horas? Lo usa .github/workflows/financial_bot.yml
 antes de arrancar, en los disparos automáticos (al terminar el chequeo y el plan B de la mañana):
 así un chequeo atrasado o el plan B no disparan un segundo bot, que les contaría dos noches a las
 cargas pendientes. A mano (Run workflow) siempre corre.
@@ -16,7 +16,9 @@ import sys
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
-HORAS = 20
+# 12 h: entre el bot encadenado al chequeo (00:17) y el plan B (06:43) hay como mucho unas 6 h y media,
+# así que se evita el repetido; y un bot de la mañana (por ejemplo el plan B) no frena el de la noche siguiente.
+HORAS = 12
 JOB = "run-automation"
 WORKFLOW = "financial_bot.yml"
 API = "https://api.github.com"
