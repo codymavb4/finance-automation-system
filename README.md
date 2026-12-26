@@ -44,6 +44,114 @@ EconoTotal es un gestor de finanzas personales y patrimonio pensado para la econ
 
 **Dar de alta clientes sin crear archivos.** Al principio cada cliente era una copia de una plantilla de Google Sheets, y las Service Accounts nuevas no tienen cuota de Drive para crear archivos. Con la base de datos el alta es una fila: nombre, email y estado.
 
+## 🩹 Problemas resueltos
+
+Problemas reales que aparecieron construyendo EconoTotal, agrupados por etapa: qué pasaba, por qué, cómo se resolvió y qué aprendí.
+
+### MVP sobre Google Sheets (enero de 2026)
+
+**Streamlit Cloud mezclaba módulos viejos después de un push**
+- **Problema:** Después de subir cambios aparecían `ImportError` y funciones que ya no existían, aunque en local andaba todo.
+- **Causa:** Streamlit Cloud reusa el proceso de Python, y los módulos ya importados quedan en memoria con su versión anterior.
+- **Solución:** Reboot de la app (⋮ → Reboot app) después de cada cambio de módulos; un archivo llegó a renombrarse (`auth.py` → `authentication.py`) para cortar el choque.
+- **Aprendí:** Un deploy no siempre reinicia el proceso: si el error no se reproduce en local, lo primero es reiniciar.
+
+**La meta no se leía de la hoja**
+- **Problema:** La meta guardada no aparecía en el dashboard, o salía con fechas de 2024.
+- **Causa:** Se leía un rango mal armado de `App_Config` y la fecha sin año se completaba con un año equivocado.
+- **Solución:** Lectura de la hoja completa con `get_all_values` y deducción de la fecha a partir del momento de la carga.
+- **Aprendí:** Con datos de una planilla, leer todo y validar es más seguro que confiar en rangos fijos.
+
+### Fase 1 — Confiabilidad
+
+**Fecha y cotización del día equivocado**
+- **Problema:** Un gasto del lunes procesado el martes quedaba con fecha y dólar del martes.
+- **Causa:** El bot usaba la hora del procesamiento nocturno, no la de la carga.
+- **Solución:** Un Apps Script anota la hora exacta de cada línea, y la cotización se busca por esa fecha con ArgentinaDatos.
+- **Aprendí:** En finanzas el momento del hecho es parte del dato: hay que guardarlo cuando ocurre.
+
+**La cuenta de servicio no podía crear archivos**
+- **Problema:** El alta de clientes copiaba una plantilla de Google Sheets y fallaba por falta de espacio.
+- **Causa:** Las Service Accounts creadas desde abril de 2025 no tienen cuota de Drive.
+- **Solución:** Primero, el alta con un Apps Script que corre con la cuenta del dueño; con la base de datos, el alta pasó a ser una fila.
+- **Aprendí:** Revisar los límites de la plataforma antes de diseñar sobre ella; a veces el arreglo de fondo es cambiar de herramienta.
+
+**Reglas privadas en un repo público**
+- **Problema:** El prompt con la jerga argentina es parte del valor del producto y el repositorio es público.
+- **Causa:** Las reglas estaban escritas en archivos versionados.
+- **Solución:** Se leen de variables de entorno o de una carpeta ignorada por git, con ejemplos genéricos en el repo; el contrato del JSON queda público.
+- **Aprendí:** Separar desde el principio lo que se puede mostrar de lo que no, y que el código funcione con las dos versiones.
+
+### Fase 2 — Base de datos
+
+**La migración de Google Sheets a Supabase**
+- **Problema:** Había que pasar cada hoja de cliente a la base sin perder ni duplicar movimientos, con el bot escribiendo en las hojas hasta el corte.
+- **Causa:** Las hojas tenían formatos viejos (por ejemplo, toda inversión guardada como `USD`) y no había forma de pausar la carga.
+- **Solución:** Un script que por defecto solo simula, aplica con `--aplicar`, usa una transacción por cliente, compara cantidades y totales, y se puede volver a correr porque reemplaza solo lo migrado.
+- **Aprendí:** Una migración tiene que poder ensayarse y repetirse; la verificación por totales da confianza antes del corte.
+
+**La contraseña de la base con @ rompía la URL de conexión**
+- **Problema:** La conexión a Supabase fallaba con un host inexistente.
+- **Causa:** En `postgresql://usuario:contraseña@host` la @ separa la contraseña del host, así que una @ en la contraseña cortaba la URL en el lugar equivocado.
+- **Solución:** Codificar los caracteres especiales de la contraseña en la URL (la @ se escribe `%40`).
+- **Aprendí:** Las URLs de conexión tienen sus propias reglas: un error de "host" puede ser un problema de la contraseña.
+
+**Datos inventados cuando la IA fallaba**
+- **Problema:** Si Gemini no respondía, un plan B por expresiones regulares guardaba movimientos aproximados, y a veces con cotización 1,0.
+- **Causa:** El sistema priorizaba guardar algo antes que guardar bien.
+- **Solución:** Si la IA falla no se guarda nada y el texto queda intacto para reintentar; nunca se usa una cotización por defecto.
+- **Aprendí:** En una app de finanzas, un dato inventado es peor que uno que falta.
+
+**Google dio de baja el alias del modelo**
+- **Problema:** El bot nocturno falló de un día para otro sin cambios en el código.
+- **Causa:** Se usaba `gemini-flash-latest`, un alias que Google retiró.
+- **Solución:** Modelo fijo configurable con una variable, y los errores de la IA muestran su causa real en el log.
+- **Aprendí:** Depender de alias de un proveedor es depender de sus decisiones; mejor versiones fijas y errores claros.
+
+**CEDEARs y cripto contados en dólares**
+- **Problema:** "10 CEDEARs de Apple" quedaba como monto dividido por el dólar, no como 10 unidades de AAPL.
+- **Causa:** Todas las inversiones se guardaban como dólares, sin símbolo.
+- **Solución:** Cada activo se guarda con su símbolo y sus unidades, las ventas van a costo promedio y el precio sale por símbolo, con su fuente.
+- **Aprendí:** Modelar bien el dato desde el principio evita cuentas que parecen correctas y no lo son.
+
+### Fase 2 — IA que se repara sola
+
+**La IA gratuita fallaba seguido**
+- **Problema:** Los modelos gratis respondían con 429, 503 o 504, o con montos multiplicados por 1000.
+- **Causa:** Los planes gratuitos tienen límites y caídas, y cada modelo entiende distinto la jerga ("15 lucas").
+- **Solución:** Cadena de modelos de respaldo, chequeo diario con frases de respuesta conocida, un solo reintento para los errores pasajeros, y reemplazo automático por candidatos gratis.
+- **Aprendí:** Con servicios que fallan, el reemplazo se prepara antes de que haga falta, no mientras el usuario espera.
+
+**Cargas que se perdían cuando se caía la IA**
+- **Problema:** Si fallaban todos los modelos, el usuario veía un error y lo que había escrito se perdía.
+- **Causa:** La carga dependía de que la IA respondiera en ese momento.
+- **Solución:** Tabla de cargas pendientes: el texto se guarda con su hora original y se reintenta después, con la misma fecha y cotización; una clave por envío evita los duplicados.
+- **Aprendí:** Lo que el usuario escribió se guarda primero; procesarlo puede esperar.
+
+**Diferenciar la falla del modelo de la falla del contenido**
+- **Problema:** Una carga como "súper" sin monto se reintentaba una y otra vez, como si la IA estuviera caída.
+- **Causa:** Todos los errores se trataban igual, aunque reintentar no arregla un texto incompleto.
+- **Solución:** Las fallas de contenido (por ejemplo, falta el monto) no se reintentan ni cuentan contra el modelo: se le muestran al usuario para que la corrija.
+- **Aprendí:** Clasificar el error antes de reaccionar: reintentar solo sirve cuando la causa es pasajera.
+
+**El cron de GitHub se atrasaba horas**
+- **Problema:** El chequeo programado en punto llegó a arrancar con horas de atraso, y el bot corría con información vieja.
+- **Causa:** GitHub Actions no garantiza el horario y los minutos en punto son los más cargados.
+- **Solución:** Chequeo en un minuto impar (00:17), bot encadenado al final del chequeo, y un plan B a las 06:43 por si el chequeo no corre.
+- **Aprendí:** Un horario de cron es un pedido, no una promesa: encadenar trabajos y tener plan B.
+
+**Riesgo de correr el bot dos veces**
+- **Problema:** Con el disparo encadenado y el plan B, la misma noche podía procesarse dos veces.
+- **Causa:** Dos disparadores independientes para el mismo trabajo.
+- **Solución:** Antes de correr, el bot mira si ya hubo una corrida programada exitosa en las últimas 12 horas; las corridas a mano no cuentan.
+- **Aprendí:** Todo proceso con más de un disparador tiene que poder detectar que ya corrió.
+
+**Choque del índice único al reordenar la cadena**
+- **Problema:** Guardar la cadena fallaba cuando un suplente cambiaba de lugar en la misma noche.
+- **Causa:** Las filas se escribían de a una, y en el medio dos modelos quedaban con el mismo lugar, que la base no permite.
+- **Solución:** Antes de guardar, los lugares se corren a valores provisorios y después se escriben los definitivos, en la misma transacción.
+- **Aprendí:** Las restricciones únicas se chequean fila por fila: un intercambio necesita un paso intermedio.
+
 ## 🗺️ Roadmap
 
 Las fases están en el orden en que se trabajan: lo hecho arriba, lo que sigue abajo.
