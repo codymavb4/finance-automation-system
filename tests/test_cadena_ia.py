@@ -408,6 +408,7 @@ def test_control_escribe_la_salida_y_a_mano_siempre_corre(monkeypatch, tmp_path)
     monkeypatch.setenv("GITHUB_REPOSITORY", "x/y")
     monkeypatch.setenv("GITHUB_RUN_ID", "99")
     monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_run")
+    monkeypatch.setenv("CHEQUEO_EVENTO", "schedule")
     corridas = [corrida(1, 2)]
 
     def pedir(ruta):
@@ -464,3 +465,27 @@ def test_el_bot_de_la_manana_no_frena_el_de_la_noche_siguiente():
     encadenado = {"id": 2, "event": "workflow_run", "created_at": noche.isoformat()}
     assert YA.ya_corrio([de_manana], trabajos, 2, noche) is None            # corre esta noche
     assert YA.ya_corrio([encadenado, de_manana], trabajos, 3, plan_b) == 2  # el plan B no repite
+
+
+@pytest.mark.parametrize("evento, chequeo, correr", [
+    ("workflow_run", "schedule", "true"),            # chequeo por horario: corre (no hay bot reciente)
+    ("workflow_run", "workflow_dispatch", "false"),  # chequeo a mano: no dispara el bot
+    ("workflow_run", "", "false"),                   # sin dato: no se arriesga
+    ("schedule", "", "true"),                        # plan B: no depende del chequeo
+    ("workflow_dispatch", "workflow_dispatch", "true"),   # bot a mano: siempre
+])
+def test_el_bot_encadenado_corre_solo_si_el_chequeo_fue_por_horario(monkeypatch, tmp_path, evento, chequeo, correr):
+    salida = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(salida))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", evento)
+    monkeypatch.setenv("CHEQUEO_EVENTO", chequeo)
+    consultas = []
+    YA.main(AHORA_BOT, lambda ruta: consultas.append(ruta) or {"workflow_runs": []})
+    assert salida.read_text().strip() == f"correr={correr}"
+    if correr == "false":
+        assert consultas == []                       # ni siquiera consulta la API
+
+
+def test_el_workflow_le_pasa_al_control_como_arranco_el_chequeo():
+    bot = leer_workflow("financial_bot.yml")
+    assert "CHEQUEO_EVENTO: ${{ github.event.workflow_run.event }}" in bot

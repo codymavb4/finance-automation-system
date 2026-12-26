@@ -9,6 +9,9 @@ o en curso. No cuentan las canceladas, las que este mismo control frenó ni las 
 (una prueba de día no frena la de la noche). Si la API de GitHub no responde,
 corre igual (avisa): es peor una noche sin bot que una noche contada dos veces.
 
+Disparado por el chequeo (workflow_run), el bot corre solo si ese chequeo arrancó por horario
+(CHEQUEO_EVENTO = 'schedule'): un chequeo corrido a mano no dispara el bot.
+
 Escribe correr=true|false en GITHUB_OUTPUT. Nunca imprime el token.
 """
 import os
@@ -57,6 +60,13 @@ def main(ahora: Optional[datetime] = None, pedir: Optional[Callable[[str], Dict[
         print(">>> A mano: el bot corre sin mirar las corridas anteriores.")
         _salida(True)
         return 0
+    if evento == "workflow_run":
+        chequeo = os.getenv("CHEQUEO_EVENTO", "")
+        if chequeo != "schedule":
+            print(f"::notice::El chequeo no arrancó por horario ({chequeo or 'evento desconocido'}): "
+                  "no se corre el bot. A mano: Actions > Financial Automation Bot > Run workflow.")
+            _salida(False)
+            return 0
     ahora = ahora or datetime.now(timezone.utc)
     repo = os.getenv("GITHUB_REPOSITORY", "")
     actual = int(os.getenv("GITHUB_RUN_ID") or 0) or None
