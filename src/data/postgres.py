@@ -105,6 +105,9 @@ def registro_a_movimiento(r: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ---------- Repositorio ----------
+LUGAR_PROVISORIO = 100000   # ver guardar_chequeo_ia
+
+
 class RepositorioPostgres(RepositorioDatos):
     soporta_pendientes = True
     soporta_modelos_ia = True
@@ -458,8 +461,13 @@ class RepositorioPostgres(RepositorioDatos):
         campos = self.CAMPOS_MODELO
         actualizar = ", ".join(f"{c} = excluded.{c}" for c in campos if c not in ("modo", "modelo"))
         with self._tx() as cur:
-            # Primero los que dejan de ser activos: así un lugar se libera antes de que otro lo ocupe
-            for f in sorted(filas, key=lambda f: f.estado == "activo"):
+            # El índice único de lugares se controla fila por fila: si un modelo pasa del lugar 3 al 1
+            # mientras otro ocupa el 3, chocarían en el medio. Por eso primero se corren a un lugar
+            # provisorio (+100000) los activos que se van a escribir, y después se escriben los definitivos.
+            for modo in sorted({f.modo for f in filas}):
+                cur.execute("update modelos_ia set posicion = posicion + %s where modo = %s and estado = 'activo' "
+                            "and modelo = any(%s)", (LUGAR_PROVISORIO, modo, [f.modelo for f in filas if f.modo == modo]))
+            for f in filas:
                 cur.execute(f"insert into modelos_ia ({', '.join(campos)}) "
                             f"values ({', '.join(f'%({c})s' for c in campos)}) "
                             f"on conflict (modo, modelo) do update set {actualizar}",

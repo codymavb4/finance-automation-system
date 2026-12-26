@@ -568,3 +568,27 @@ def test_guardar_chequeo_borra_los_de_mas_de_90_dias(repo):
     with repo._tx() as cur:
         cur.execute("select id from chequeos_ia where id = any(%s)", ([viejo, nuevo],))
         assert [r["id"] for r in cur.fetchall()] == [nuevo]
+
+
+@db
+def test_un_suplente_puede_cambiar_de_lugar_en_la_misma_noche(repo):
+    """El titular del lugar 3 vuelve (su suplente pasa a candidato), falla el del lugar 1 y el mismo
+    suplente entra en el 1. Escribiendo de a una fila chocaban en el índice de lugares."""
+    from datetime import timezone
+    from src.data.base import FilaModelo
+    from src.logic import cadena_ia
+    from src.logic.chequeo_ia import Resultado
+    a, b, c, s = "groq/a", "openrouter/b:free", "gemini/c", "groq/s"   # como la real: gemini se escribe antes que groq
+    with repo._tx() as cur:
+        cur.execute("delete from modelos_ia")
+    repo.guardar_chequeo_ia(None, [FilaModelo("bot", a, "activo", 1), FilaModelo("bot", b, "activo", 2),
+                                   FilaModelo("bot", c, "fallando", 3),
+                                   FilaModelo("bot", s, "activo", 3, reemplaza=c, origen="candidato")], [], [])
+    ahora = datetime(2026, 12, 27, 3, 30, tzinfo=timezone.utc)
+    rs = [Resultado(a, "bot", error="HTTP 503", reintentado=True), Resultado(b, "bot", aciertos=8),
+          Resultado(c, "bot", aciertos=8), Resultado(s, "bot", aciertos=8)]
+    filas, cambios, nec = cadena_ia.aplicar_resultados(repo.modelos_ia(), rs, ahora)
+    filas, entradas = cadena_ia.colocar_candidatos(filas, "bot", nec["bot"], [Resultado(s, "bot", aciertos=8)], ahora)
+    repo.guardar_chequeo_ia(None, filas, [], cambios + entradas)
+    assert repo.cadena_modelos_ia("bot") == [s, b, c, a]
+    assert {f.modelo: f.posicion for f in repo.modelos_ia()} == {a: 1, b: 2, c: 3, s: 1}
