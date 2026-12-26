@@ -93,7 +93,7 @@ Problemas reales que aparecieron construyendo EconoTotal, agrupados por etapa: q
 **La contraseña de la base con @ rompía la URL de conexión**
 - **Problema:** La conexión a Supabase fallaba con un host inexistente.
 - **Causa:** En `postgresql://usuario:contraseña@host` la @ separa la contraseña del host, así que una @ en la contraseña cortaba la URL en el lugar equivocado.
-- **Solución:** Codificar los caracteres especiales de la contraseña en la URL (la @ se escribe `%40`).
+- **Solución:** Resetear la contraseña de la base por una sin caracteres especiales. La otra opción era codificarla en la URL (la @ se escribe `%40`).
 - **Aprendí:** Las URLs de conexión tienen sus propias reglas: un error de "host" puede ser un problema de la contraseña.
 
 **Datos inventados cuando la IA fallaba**
