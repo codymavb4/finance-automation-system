@@ -209,15 +209,14 @@ def test_la_espera_por_defecto_entra_en_el_tiempo_del_job():
 
 
 # ---------- Workflow ----------
-def test_workflow_a_las_21_de_argentina_antes_del_bot():
+def test_workflow_del_chequeo_a_las_00_17_de_argentina():
     texto = open(os.path.join(RAIZ, ".github", "workflows", "chequeo_ia.yml"), encoding="utf-8").read()
-    bot = open(os.path.join(RAIZ, ".github", "workflows", "financial_bot.yml"), encoding="utf-8").read()
     activas = [l for l in texto.splitlines() if not l.lstrip().startswith("#")]
     assert any(l.strip().startswith("workflow_dispatch") for l in activas)
     crons = [re.search(r"cron:\s*'([^']+)'", l).group(1) for l in activas if "cron:" in l]
-    # GitHub usa UTC: 00:00 UTC = 21 h en Argentina, antes del bot (03:00 UTC = 00 h en Argentina)
-    assert crons == ["0 0 * * *"]
-    assert "cron: '0 3 * * *'" in bot
+    # GitHub usa UTC: 03:17 UTC = 00:17 en Argentina; minuto impar (los en punto se atrasan más)
+    assert crons == ["17 3 * * *"]
+    assert "DATABASE_URL: ${{ secrets.DATABASE_URL }}" in texto     # acomoda la cadena en la base
 
 
 def test_workflow_sin_disparador_por_push():

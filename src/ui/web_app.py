@@ -174,8 +174,11 @@ def get_processor():
     """El mismo procesador que usa el bot nocturno, en modo rápido (el usuario espera).
     Cada llamada a la IA se mide en la base (tabla llamadas_ia)."""
     from src.settings import Settings
+    from src.logic.modelos_ia import usar_cadena_de
     from src.logic.processor import TransactionProcessor
-    return TransactionProcessor(Settings(), rapido=True, medidor=get_repositorio().registrar_llamada_ia)
+    repo = get_repositorio()
+    usar_cadena_de(repo)   # la cadena de la app sale de la base (modelos_ia); si no responde, MODELOS_IA_APP
+    return TransactionProcessor(Settings(), rapido=True, medidor=repo.registrar_llamada_ia)
 
 
 def _pendientes(repo, cliente):

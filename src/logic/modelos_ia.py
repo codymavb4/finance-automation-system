@@ -9,6 +9,10 @@ separados por coma o por línea:
 Cambiar de modelo es editar esa lista. Sin MODELOS_IA se usa solo Gemini
 (GEMINI_MODEL o el modelo por defecto), como antes.
 
+Desde la parte 2 de "IA que se repara sola", la cadena vive en la tabla modelos_ia (una por modo:
+bot y app) y la acomoda el chequeo diario. La app y el bot la leen con usar_cadena_de(repo). Si la
+base no responde: la app usa MODELOS_IA_APP (o MODELOS_IA si llega vacía) y el bot, MODELOS_IA.
+
 Cada proveedor usa su clave: GEMINI_API_KEY (o GOOGLE_API_KEY), GROQ_API_KEY,
 CEREBRAS_API_KEY, OPENROUTER_API_KEY. Un modelo sin clave se saltea.
 
@@ -295,6 +299,55 @@ def _fases_de(fases: Dict[str, int]) -> Dict[str, Optional[int]]:
     return {"conexion_ms": fases.get("conexion_ms"), "respuesta_ms": fases.get("respuesta_ms")}
 
 
+# La registran la app y el bot (usar_cadena_de): modo -> nombres "proveedor/modelo" de la base.
+FUENTE_CADENA: Optional[Callable[[str], List[str]]] = None
+CACHE_CADENA_SEG = 600.0     # la app no consulta la base en cada carga
+ESPERA_SI_FALLA_SEG = 60.0   # si la base no respondió, no se la vuelve a probar en cada carga
+
+
+def usar_cadena_de(repo: Any, ttl: float = CACHE_CADENA_SEG, reloj: Callable[[], float] = time.monotonic) -> bool:
+    """Que la cadena salga de la base (tabla modelos_ia), con un rato de memoria. False si el repo no la tiene."""
+    global FUENTE_CADENA
+    if not getattr(repo, "soporta_modelos_ia", False):
+        FUENTE_CADENA = None
+        return False
+    memoria: Dict[str, Any] = {}
+
+    def fuente(modo: str) -> List[str]:
+        ahora = reloj()
+        guardado = memoria.get(modo)
+        if guardado and ahora < guardado[0]:
+            return guardado[1]
+        try:
+            nombres = repo.cadena_modelos_ia(modo)
+        except Exception as e:
+            memoria[modo] = (ahora + ESPERA_SI_FALLA_SEG, [])
+            print(f"[WARN] No se pudo leer la cadena de modelos de la base ({type(e).__name__}): se usa la variable.")
+            return []
+        memoria[modo] = (ahora + ttl, nombres)
+        return nombres
+
+    FUENTE_CADENA = fuente
+    return True
+
+
+def lista_activa(modo: str, leer: Callable[[str], str] = _setting) -> List[Modelo]:
+    """La cadena del modo: la de la base y, si no hay o no responde, la variable de respaldo."""
+    if FUENTE_CADENA is not None:
+        try:
+            nombres = FUENTE_CADENA(modo)
+        except Exception as e:
+            nombres = []
+            print(f"[WARN] No se pudo leer la cadena de modelos ({type(e).__name__}): se usa la variable.")
+        if nombres:
+            try:
+                return leer_lista(", ".join(nombres), leer("GEMINI_MODEL") or "")
+            except ValueError as e:
+                print(f"[WARN] La cadena de la base no es válida ({e}): se usa la variable.")
+    texto = (leer("MODELOS_IA_APP") or "") if modo == "app" else ""
+    return leer_lista(texto or leer("MODELOS_IA") or "", leer("GEMINI_MODEL") or "")
+
+
 class CadenaModelos:
     def __init__(self, modelos: Optional[List[Modelo]] = None, rapido: bool = False,
                  medidor: Optional[Callable[[Dict[str, Any]], None]] = None,
@@ -305,7 +358,7 @@ class CadenaModelos:
         medidor: recibe un dict por intento (para guardar en llamadas_ia). Si falla, se ignora.
         leer / llamadas / reloj: para tests.
         """
-        self.modelos = modelos if modelos is not None else leer_lista(leer("MODELOS_IA"), leer("GEMINI_MODEL"))
+        self._modelos_fijos = modelos   # None: la cadena del modo, leída en cada uso (cambia sola)
         self.rapido = rapido
         self.medidor = medidor
         self._leer = leer
@@ -313,6 +366,12 @@ class CadenaModelos:
         self._reloj = reloj
         self.timeout = _numero("IA_TIMEOUT_APP", TIMEOUT_APP) if rapido else _numero("IA_TIMEOUT_BOT", TIMEOUT_BOT)
         self.plazo = _numero("IA_PLAZO_APP", PLAZO_APP) if rapido else None
+
+    @property
+    def modelos(self) -> List[Modelo]:
+        if self._modelos_fijos is not None:
+            return self._modelos_fijos
+        return lista_activa("app" if self.rapido else "bot", self._leer)
 
     def disponibles(self) -> List[Modelo]:
         """Modelos de la lista que tienen su clave configurada."""

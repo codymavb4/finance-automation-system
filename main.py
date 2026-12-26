@@ -98,6 +98,9 @@ def run_automation(argv=None) -> int:
     print(f">>> {describe_sources()}")  # muestra el ORIGEN del prompt, nunca su contenido
 
     repo = obtener_repositorio()
+    from src.logic.modelos_ia import usar_cadena_de
+    if usar_cadena_de(repo):   # la cadena del bot sale de la base (la acomodó el chequeo); si no, MODELOS_IA
+        print(">>> Cadena de modelos: la de la base (si no responde, MODELOS_IA).")
     if opciones.solo_pendientes:
         return solo_pendientes(repo)
     clientes = list(hojas_a_procesar(repo.clientes_activos()))
