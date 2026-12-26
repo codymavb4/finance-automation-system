@@ -67,6 +67,24 @@ def orden(at, modo="bot"):
     return cadena_ia.orden(at.session_state["filas"], modo)
 
 
+def en_orden(at):
+    """Los elementos de la página en el orden en que se ven: (tipo, clave o texto)."""
+    salida = []
+
+    def recorrer(nodo):
+        for hijo in getattr(nodo, "children", {}).values():
+            tipo = type(hijo).__name__
+            if tipo in ("Button", "TextInput", "Success", "Error", "Warning", "Info"):
+                salida.append((tipo, getattr(hijo, "key", None) if tipo in ("Button", "TextInput") else hijo.value))
+            recorrer(hijo)
+    recorrer(at._tree)
+    return salida
+
+
+def posicion(elementos, tipo, clave=None):
+    return next(i for i, (t, c) in enumerate(elementos) if t == tipo and (clave is None or c == clave))
+
+
 def boton(at, clave):
     return next(b for b in at.button if b.key == clave)
 
@@ -101,7 +119,7 @@ def test_confirmar_guarda_avisa_y_la_app_toma_la_cadena_enseguida():
     c, = at.session_state["historial"]
     assert (c.autor, c.accion, c.motivo) == ("panel", "manual", "bajó al lugar 2 (a mano)")
     assert at.session_state["olvidos"] == 1                                       # borró la memoria de 10 min
-    assert "Listo: cambio #1 guardado" in at.success[0].value
+    assert at.success[0].value == "Listo: cambio #1 guardado. El bot la usa desde su próxima corrida."
 
 
 def test_sacar_pide_escribir_el_modo():
@@ -179,3 +197,35 @@ class Hoja:
 render_cadena_ia(Hoja())
 """, default_timeout=60).run()
     assert not at.exception and not at.subheader
+
+
+def test_los_mensajes_salen_al_lado_de_la_accion():
+    at = app()
+    boton(at, "bajar_bot").click().run()
+    e = en_orden(at)
+    assert posicion(e, "Button", "sacar_bot") < posicion(e, "Button", "confirmar_cadena") < posicion(e, "TextInput", "nuevo_candidato_bot")
+    boton(at, "confirmar_cadena").click().run()
+    e = en_orden(at)                                                  # el resultado, debajo de los botones de bot
+    assert posicion(e, "Button", "sacar_bot") < posicion(e, "Success") < posicion(e, "TextInput", "nuevo_candidato_bot")
+    at.text_input(key="nuevo_candidato_bot").set_value("openrouter/org/pago").run()
+    boton(at, "sumar_bot").click().run()
+    e = en_orden(at)                                                  # el error, debajo de Sumar candidato
+    assert posicion(e, "Button", "sumar_bot") < posicion(e, "Error") < posicion(e, "Button", "subir_app")
+    boton(at, "volver_1").click().run()
+    e = en_orden(at)                                                  # volver atrás, debajo de su cambio
+    assert posicion(e, "Button", "volver_1") < posicion(e, "Button", "confirmar_cadena")
+    assert posicion(e, "Button", "sumar_app") < posicion(e, "Button", "confirmar_cadena")
+
+
+def test_confirmar_se_habilita_sin_apretar_enter():
+    at = app()
+    boton(at, "sacar_bot").click().run()
+    assert at.text_input(key="confirmar_cadena_texto").proto.live_debounce_ms > 0   # manda lo escrito al dejar de tipear
+
+
+def test_el_aviso_dice_bot_o_app_segun_la_pestana():
+    at = app()
+    boton(at, "bajar_app").click().run()
+    boton(at, "confirmar_cadena").click().run()
+    assert at.success[0].value == "Listo: cambio #1 guardado. La app ya usa la cadena nueva."
+    assert at.tabs[1].success and not at.tabs[0].success

@@ -8,6 +8,8 @@ Panel de la cadena de modelos (IA que se repara sola, parte 3), en la pestaña S
 
 Nada se guarda con un clic: cada acción muestra antes/después y pide Confirmar. Sacar y Volver atrás
 piden además escribir el modo. Si la cadena cambió mientras se miraba, no se guarda nada.
+La vista previa y el resultado salen al lado de la acción ("lugar"): debajo de los botones del modo,
+debajo de Sumar candidato o debajo del cambio que se vuelve atrás.
 Al confirmar se borra la memoria de la cadena (olvidar_cadena): la app la usa enseguida.
 """
 from datetime import datetime, timezone
@@ -21,6 +23,7 @@ from src.logic.cadena_ia import CambioInvalido
 
 MODOS = (("bot", "Bot"), ("app", "App"))
 ESCRIBIR_MODO = ("sacar", "volver_atras")     # las que más cambian la cadena: piden escribir el modo
+EFECTO = {"bot": "El bot la usa desde su próxima corrida.", "app": "La app ya usa la cadena nueva."}
 ACCIONES = {"semilla": "lista inicial", "al_final": "pasó al final", "vuelve": "volvió a su lugar",
             "entra": "entró", "sale": "salió", "manual": "a mano", "volver_atras": "volver atrás"}
 _TZ = "America/Argentina/Buenos_Aires"
@@ -99,9 +102,11 @@ def operacion(accion: Dict[str, Any], ahora: datetime, historial: Sequence[Cambi
 
 
 # ---------- Interfaz ----------
-def _pedir(tipo: str, modo: str, filas: Sequence[FilaModelo], **datos) -> None:
-    st.session_state["accion_cadena"] = {"tipo": tipo, "modo": modo, "firma": cadena_ia.firma(filas, modo), **datos}
+def _pedir(tipo: str, modo: str, filas: Sequence[FilaModelo], lugar: str, **datos) -> None:
+    st.session_state["accion_cadena"] = {"tipo": tipo, "modo": modo, "lugar": lugar,
+                                         "firma": cadena_ia.firma(filas, modo), **datos}
     st.session_state.pop("confirmar_cadena_texto", None)
+    st.session_state.pop("aviso_cadena", None)
 
 
 def _cancelar() -> None:
@@ -109,10 +114,18 @@ def _cancelar() -> None:
     st.session_state.pop("confirmar_cadena_texto", None)
 
 
-def _vista_previa(repo, filas, historial, ahora, permitido) -> None:
+def _zona(lugar, repo, filas, historial, ahora, permitido) -> None:
+    """El resultado del último cambio y la vista previa del pendiente, si son de este lugar."""
+    aviso = st.session_state.get("aviso_cadena")
+    if aviso and aviso[0] == lugar:
+        del st.session_state["aviso_cadena"]
+        getattr(st, aviso[1])(aviso[2])
     accion = st.session_state.get("accion_cadena")
-    if not accion:
-        return
+    if accion and accion.get("lugar") == lugar:
+        _vista_previa(accion, repo, filas, historial, ahora, permitido)
+
+
+def _vista_previa(accion, repo, filas, historial, ahora, permitido) -> None:
     modo = accion["modo"]
     with st.container(border=True, key="vista_previa_cadena"):
         st.markdown(f"**Confirmar cambio en la cadena {modo}**")
@@ -141,7 +154,8 @@ def _vista_previa(repo, filas, historial, ahora, permitido) -> None:
                 st.info(aviso)
         listo = True
         if accion["tipo"] in ESCRIBIR_MODO:
-            texto = st.text_input(f"Escribí {modo} para confirmar", key="confirmar_cadena_texto")
+            # live: Confirmar se habilita al dejar de escribir, sin apretar Enter
+            texto = st.text_input(f"Escribí {modo} para confirmar", key="confirmar_cadena_texto", live=True)
             listo = texto.strip().lower() == modo
         with st.container(horizontal=True):
             confirmar = st.button("Confirmar", key="confirmar_cadena", type="primary", disabled=not listo)
@@ -152,7 +166,7 @@ def _vista_previa(repo, filas, historial, ahora, permitido) -> None:
 
 def _guardar(repo, accion, op, revertir) -> None:
     from src.logic.modelos_ia import olvidar_cadena
-    modo, firma_vista = accion["modo"], accion["firma"]
+    modo, firma_vista, lugar = accion["modo"], accion["firma"], accion["lugar"]
 
     def operar(frescas):
         if cadena_ia.firma(frescas, modo) != firma_vista:
@@ -161,21 +175,21 @@ def _guardar(repo, accion, op, revertir) -> None:
     try:
         nuevo = repo.cambiar_cadena_ia(operar, revertir_desde=revertir)
     except CadenaCambio:
-        st.session_state["aviso_cadena"] = ("warning", "La cadena cambió mientras mirabas: no se guardó nada. "
+        st.session_state["aviso_cadena"] = (lugar, "warning", "La cadena cambió mientras mirabas: no se guardó nada. "
                                                        "Volvé a elegir la acción.")
     except CambioInvalido as e:
-        st.session_state["aviso_cadena"] = ("error", str(e))
+        st.session_state["aviso_cadena"] = (lugar, "error", str(e))
     except Exception as e:
-        st.session_state["aviso_cadena"] = ("error", f"La base rechazó el cambio ({type(e).__name__}): "
+        st.session_state["aviso_cadena"] = (lugar, "error", f"La base rechazó el cambio ({type(e).__name__}): "
                                                      "no se guardó nada.")
     else:
         olvidar_cadena()   # la próxima carga de cualquier usuario ya usa la cadena nueva
-        st.session_state["aviso_cadena"] = ("success", f"Listo: cambio #{nuevo} guardado. La app ya usa la cadena nueva.")
+        st.session_state["aviso_cadena"] = (lugar, "success", f"Listo: cambio #{nuevo} guardado. {EFECTO[modo]}")
     _cancelar()
     st.rerun()
 
 
-def _controles(filas: Sequence[FilaModelo], modo: str) -> None:
+def _controles(filas: Sequence[FilaModelo], modo: str, zona: Callable[[str], None]) -> None:
     del_modo = [f for f in filas if f.modo == modo]
     if not del_modo:
         return
@@ -184,21 +198,23 @@ def _controles(filas: Sequence[FilaModelo], modo: str) -> None:
     f = next(g for g in del_modo if g.modelo == elegido)
     with st.container(horizontal=True):
         st.button("Subir", key=f"subir_{modo}", icon=":material/arrow_upward:", disabled=f.estado != "activo",
-                  on_click=_pedir, args=("subir", modo, filas), kwargs={"modelo": elegido})
+                  on_click=_pedir, args=("subir", modo, filas, f"botones_{modo}"), kwargs={"modelo": elegido})
         st.button("Bajar", key=f"bajar_{modo}", icon=":material/arrow_downward:", disabled=f.estado != "activo",
-                  on_click=_pedir, args=("bajar", modo, filas), kwargs={"modelo": elegido})
+                  on_click=_pedir, args=("bajar", modo, filas, f"botones_{modo}"), kwargs={"modelo": elegido})
         st.button("Devolver a su lugar", key=f"devolver_{modo}", disabled=f.estado != "fallando",
-                  on_click=_pedir, args=("devolver", modo, filas), kwargs={"modelo": elegido})
+                  on_click=_pedir, args=("devolver", modo, filas, f"botones_{modo}"), kwargs={"modelo": elegido})
         st.button("Meter en la cadena", key=f"meter_{modo}", disabled=f.estado not in ("candidato", "fuera"),
-                  on_click=_pedir, args=("meter", modo, filas), kwargs={"modelo": elegido})
+                  on_click=_pedir, args=("meter", modo, filas, f"botones_{modo}"), kwargs={"modelo": elegido})
         st.button("Sacar", key=f"sacar_{modo}", icon=":material/remove_circle:",
                   disabled=f.estado not in ("activo", "fallando"),
-                  on_click=_pedir, args=("sacar", modo, filas), kwargs={"modelo": elegido})
+                  on_click=_pedir, args=("sacar", modo, filas, f"botones_{modo}"), kwargs={"modelo": elegido})
+    zona(f"botones_{modo}")
     with st.container(horizontal=True, vertical_alignment="bottom"):
         st.text_input("Sumar candidato (proveedor/modelo)", key=f"nuevo_candidato_{modo}",
                       placeholder="groq/openai/gpt-oss-20b")
         st.button("Sumar", key=f"sumar_{modo}", on_click=lambda: _pedir(
-            "sumar", modo, filas, modelo=st.session_state.get(f"nuevo_candidato_{modo}", "")))
+            "sumar", modo, filas, f"sumar_{modo}", modelo=st.session_state.get(f"nuevo_candidato_{modo}", "")))
+    zona(f"sumar_{modo}")
 
 
 def render_cadena_ia(repo, ahora: Optional[datetime] = None, permitido: Optional[Callable[[str], bool]] = None) -> None:
@@ -217,10 +233,9 @@ def render_cadena_ia(repo, ahora: Optional[datetime] = None, permitido: Optional
         return
 
     st.subheader("Cadena de modelos")
-    aviso = st.session_state.pop("aviso_cadena", None)
-    if aviso:
-        getattr(st, aviso[0])(aviso[1])
-    _vista_previa(repo, filas, historial, ahora, permitido)
+
+    def zona(lugar):
+        _zona(lugar, repo, filas, historial, ahora, permitido)
 
     for (modo, etiqueta), tab in zip(MODOS, st.tabs([e for _, e in MODOS])):
         with tab:
@@ -233,7 +248,7 @@ def render_cadena_ia(repo, ahora: Optional[datetime] = None, permitido: Optional
             if otros:
                 st.caption("Candidatos y fuera de la cadena")
                 st.dataframe(otros, hide_index=True)
-            _controles(filas, modo)
+            _controles(filas, modo, zona)
 
     st.subheader("Historial de cambios")
     if not historial:
@@ -243,7 +258,8 @@ def render_cadena_ia(repo, ahora: Optional[datetime] = None, permitido: Optional
             st.markdown(linea_cambio(c))
             if c.revertido_en is None and c.cadena_antes is not None and c.id is not None:
                 st.button("Volver atrás", key=f"volver_{c.id}", on_click=_pedir,
-                          args=("volver_atras", c.modo, filas), kwargs={"cambio_id": c.id})
+                          args=("volver_atras", c.modo, filas, f"volver_{c.id}"), kwargs={"cambio_id": c.id})
+        zona(f"volver_{c.id}")
 
     st.subheader("Últimos chequeos")
     if chequeos:
