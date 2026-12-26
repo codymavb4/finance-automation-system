@@ -9,6 +9,8 @@ Reglas:
     cambia: una compra no pasa a venta editándola (se borra y se carga de nuevo).
   - Si cambia el monto o la cantidad de un activo, la cotización (precio por unidad) se recalcula.
     Si cambia el monto, deja de ser "calculado con el precio del momento".
+  - El tipo y la categoría tienen que coincidir: un ingreso va en una categoría de ingresos
+    ("Ingresos") y un gasto en una de gastos. Se revisa cuando cambia alguno de los dos.
   - Si cambia la categoría o el tipo (gasto o ingreso), la palabra del texto original queda bloqueada
     en el diccionario de ese usuario: la IA se había equivocado y el diccionario no aprende de eso.
 """
@@ -23,6 +25,18 @@ CAMPOS = ("descripcion", "categoria", "monto", "fecha_movimiento", "cantidad", "
 SIMBOLO = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,11}$")
 MONTO_MAXIMO = 1e12
 FECHA_MINIMA = date(2000, 1, 1)
+CATEGORIAS_INGRESO = frozenset({"Ingresos"})   # la única de ingresos en el diccionario y en el contrato de la IA
+
+
+def es_de_ingresos(categoria: str) -> bool:
+    return categoria in CATEGORIAS_INGRESO
+
+
+def categorias_para(tipo: str, categorias: Iterable[str]) -> list:
+    """Las categorías que se pueden elegir para un Gasto o un Ingreso (el formulario solo ofrece esas)."""
+    ingreso = tipo == "Ingreso"
+    return sorted(c for c in set(categorias) | (CATEGORIAS_INGRESO if ingreso else set())
+                  if es_de_ingresos(c) == ingreso and c != CATEGORIA_INVERSION)
 
 
 class EdicionInvalida(ValueError):
@@ -122,6 +136,12 @@ def calcular(actual: Dict[str, Any], pedido: Dict[str, Any], categorias: Iterabl
     bloqueo = None
     nueva_categoria = cambios.get("categoria", actual["categoria"])
     nuevo_tipo = _tipo(float(cambios.get("monto", monto_actual)))
+    if not activo and ("categoria" in cambios or "monto" in cambios) and \
+            es_de_ingresos(nueva_categoria) != (nuevo_tipo == "Ingreso"):
+        if nuevo_tipo == "Ingreso":
+            raise EdicionInvalida(f"Un ingreso va en una categoría de ingresos ({', '.join(sorted(CATEGORIAS_INGRESO))}), "
+                                  f"no en «{nueva_categoria}».")
+        raise EdicionInvalida(f"Un gasto no puede ir en «{nueva_categoria}»: elegí una categoría de gastos.")
     if not activo and (nueva_categoria != actual["categoria"] or nuevo_tipo != _tipo(monto_actual)):
         concepto = concepto_de(actual.get("texto_original") or "") if concepto_de else None
         if concepto:

@@ -115,12 +115,30 @@ def test_editar_la_categoria_guarda_avisa_y_bloquea_la_palabra():
     assert not [b for b in at.button if b.label == "Guardar"]                     # se cerró el formulario
 
 
+def test_las_categorias_siguen_al_tipo():
+    at = app({"tipo": "editar", "id": 10})
+    assert at.selectbox[0].options == ["Salidas", "Supermercado", "Varios"]       # gasto: sin "Ingresos"
+    at.segmented_control[0].set_value("Ingreso").run()
+    assert at.selectbox[0].options == ["Ingresos"] and at.selectbox[0].value == "Ingresos"
+    at.segmented_control[0].set_value("Gasto").run()
+    assert "Ingresos" not in at.selectbox[0].options
+
+
 def test_pasar_un_gasto_a_ingreso():
     at = app({"tipo": "editar", "id": 10})
-    at.segmented_control[0].set_value("Ingreso")
-    at.selectbox[0].set_value("Ingresos")
+    at.segmented_control[0].set_value("Ingreso").run()
     boton(at, "Guardar").click().run()
-    assert float(mov(at, 10)["monto"]) == 15000
+    m = mov(at, 10)
+    assert float(m["monto"]) == 15000 and m["categoria"] == "Ingresos"
+
+
+def test_un_ingreso_que_quedo_mal_se_corrige_al_guardar():
+    at = app({"tipo": "editar", "id": 11})
+    at.session_state["movs"][1]["categoria"] = "Compras"          # como el café de la prueba
+    at.run()
+    assert at.selectbox[0].value == "Ingresos"
+    boton(at, "Guardar").click().run()
+    assert mov(at, 11)["categoria"] == "Ingresos" and not at.error
 
 
 def test_editar_un_activo_mantiene_compra_y_recalcula():

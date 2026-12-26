@@ -83,6 +83,76 @@ def test_cedear_con_la_rueda_cerrada_usa_el_cierre_y_lo_dice():
     assert p.fuente == "Fuente, cierre de hoy"
 
 
+NAVIDAD = {date(2026, 12, 25), date(2026, 12, 8), date(2026, 12, 7)}
+
+
+def feriados_2026(anio):
+    return NAVIDAD if anio == 2026 else set()
+
+
+def test_un_feriado_no_es_rueda_y_la_confirmacion_dice_el_dia_real():
+    # Sábado 26/12: el viernes 25 fue Navidad, la última rueda fue el jueves 24
+    assert precio_momento.ultima_rueda(SABADO, feriados_2026) == date(2026, 12, 24)
+    jueves_tarde = TZ.localize(datetime(2026, 12, 24, 17, 5))
+    p = precio_momento.precio_para_compra(Servicio(jueves_tarde), "CEDEAR", "AAPL", SABADO, SABADO, feriados_2026)
+    assert p.fuente == "Fuente, cierre del jueves 24/12"
+    # El mismo feriado a las 14: la rueda está cerrada, no pide precio "de las 14:00"
+    navidad = TZ.localize(datetime(2026, 12, 25, 14, 0))
+    assert not precio_momento.rueda_abierta(navidad, feriados_2026)
+    p = precio_momento.precio_para_compra(Servicio(navidad), "CEDEAR", "AAPL", navidad, navidad, feriados_2026)
+    assert p.fuente == "Fuente, cierre del jueves 24/12"
+    # Lunes 7 (puente) y martes 8 (feriado): la del miércoles 9 a las 10 mira el viernes 4
+    assert precio_momento.ultima_rueda(TZ.localize(datetime(2026, 12, 9, 10)), feriados_2026) == date(2026, 12, 4)
+
+
+def test_con_el_año_anterior():
+    # 2 de enero a las 9: la rueda de hoy no empezó, el 1 es feriado: la última es el 31/12
+    feriados = lambda anio: {date(2027, 1, 1)} if anio == 2027 else NAVIDAD
+    assert precio_momento.ultima_rueda(TZ.localize(datetime(2027, 1, 4, 9)), feriados) == date(2026, 12, 31)
+
+
+def test_sin_feriados_el_cedear_sin_monto_no_se_calcula_pero_la_cripto_si():
+    from src.services.feriados import SinFeriados
+
+    def sin(anio):
+        raise SinFeriados(str(anio))
+    assert precio_momento.precio_para_compra(Servicio(SABADO), "CEDEAR", "AAPL", SABADO, SABADO, sin) is None
+    assert precio_momento.precio_para_compra(Servicio(SABADO), "Crypto", "BTC", SABADO, SABADO, sin) is not None
+
+
+def test_feriados_una_vez_por_año_y_reintento_a_los_10_minutos():
+    from src.services.feriados import Feriados, SinFeriados
+    pedidos, reloj = [], [0.0]
+
+    def pedir(anio):
+        pedidos.append(anio)
+        if len(pedidos) == 1:
+            raise ConnectionError("caída")
+        return NAVIDAD
+    f = Feriados(pedir, reloj=lambda: reloj[0])
+    with pytest.raises(SinFeriados):
+        f(2026)
+    with pytest.raises(SinFeriados):
+        f(2026)                                   # no vuelve a pedir enseguida
+    reloj[0] = 601
+    assert f(2026) == NAVIDAD and f(2026) == NAVIDAD
+    assert pedidos == [2026, 2026]
+
+
+def test_feriados_de_argentinadatos(monkeypatch):
+    from src.services import feriados
+
+    class R:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return [{"fecha": "2026-12-25", "tipo": "inamovible", "nombre": "Navidad"},
+                    {"fecha": "2026-12-07", "tipo": "puente", "nombre": "Puente"}]
+    monkeypatch.setattr(feriados.requests, "get", lambda url, timeout: R())
+    assert feriados.pedir_feriados(2026) == {date(2026, 12, 25), date(2026, 12, 7)}
+
+
 def test_cedear_con_un_precio_de_antes_de_la_ultima_rueda_no_sirve():
     jueves = TZ.localize(datetime(2026, 12, 24, 16, 0))
     assert precio_momento.precio_para_compra(Servicio(jueves), "CEDEAR", "AAPL", SABADO, SABADO) is None
@@ -195,6 +265,25 @@ def test_editar_el_monto_de_un_activo_recalcula_la_cotizacion_y_deja_de_ser_calc
     assert cambios["precio_fuente"] is None and cambios["precio_cotizado_en"] is None
     cambios, _ = calc(BTC, cantidad=0.02)
     assert cambios == {"cantidad": 0.02, "cotizacion": pytest.approx(47_500_000)}
+
+
+def test_el_tipo_y_la_categoria_tienen_que_coincidir():
+    with pytest.raises(EdicionInvalida, match="Un ingreso va en una categoría de ingresos"):
+        calc(GASTO, monto=2000)                                       # café de Gasto a Ingreso, en "Supermercado"
+    with pytest.raises(EdicionInvalida, match="Un gasto no puede ir en «Ingresos»"):
+        calc(GASTO, categoria="Ingresos")
+    sueldo = dict(GASTO, descripcion="Sueldo", categoria="Ingresos", monto=Decimal("400000"))
+    with pytest.raises(EdicionInvalida, match="Un ingreso"):
+        calc(sueldo, categoria="Salidas")
+    assert calc(sueldo, monto=450000)[0]["monto"] == 450000
+    mal = dict(GASTO, categoria="Compras", monto=Decimal("2000"))  # uno que ya quedó mal: se puede corregir
+    assert calc(mal, categoria="Ingresos")[0] == {"categoria": "Ingresos"}
+    assert calc(mal, descripcion="Café")[0] == {"descripcion": "Café"}   # sin tocar tipo ni categoría, no se frena
+
+
+def test_categorias_para_cada_tipo():
+    assert edicion.categorias_para("Ingreso", CATS) == ["Ingresos"]
+    assert edicion.categorias_para("Gasto", CATS | {"Ahorro e Inversion"}) == ["Salidas", "Supermercado", "Varios"]
 
 
 @pytest.mark.parametrize("actual, pedido, error", [
@@ -411,6 +500,9 @@ def test_editar_y_borrar_solo_lo_propio():
     assert repo.bloqueos and repo.bloqueos[0]["categoria"] == "Salidas"            # "súper 15 lucas" -> súper
     assert cliente.patch("/movimientos/12", json={"descripcion": "x"}, headers=h).status_code == 404   # de B
     assert cliente.patch("/movimientos/10", json={"categoria": "Inventada"}, headers=h).status_code == 422
+    r = cliente.patch("/movimientos/10", json={"monto": 2000}, headers=h)            # a ingreso, en "Salidas"
+    assert r.status_code == 422 and "Un ingreso va en una categoría de ingresos" in r.json()["detail"]
+    assert cliente.patch("/movimientos/10", json={"monto": 2000, "categoria": "Ingresos"}, headers=h).status_code == 200
     assert cliente.patch("/movimientos/10", json={}, headers=h).status_code == 422
     assert cliente.delete("/movimientos/12", headers=h).status_code == 404
     assert cliente.delete("/movimientos/10", headers=h).status_code == 204

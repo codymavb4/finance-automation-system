@@ -74,25 +74,33 @@ def _hecho(aviso, al_cambiar: Optional[Callable[[], None]]):
 
 
 def _form_editar(repo_usuario, m: Dict[str, Any], categorias: Iterable[str], al_cambiar) -> None:
-    from src.logic.edicion import EdicionInvalida, editar_con
+    from src.logic.edicion import EdicionInvalida, categorias_para, editar_con
     activo = m.get("tipo_activo")
     por_simbolo = activo_por_simbolo(activo) if activo else None
     monto = float(m["monto"])
-    with st.form(key=f"editar_{m['id']}", border=True):
+    caja = st.container(border=True, key=f"edicion_{m['id']}")
+    with caja:
         st.markdown(f"**Editar movimiento** · {m['fecha_movimiento']:%d/%m/%Y}")
         if m.get("texto_original"):
             st.caption(f"Lo que escribiste: «{m['texto_original']}»")
         if m.get("precio_fuente"):
             st.caption(f"Monto calculado con el precio de {m['precio_fuente']}. Si cambiás el monto, queda el tuyo.")
-        descripcion = st.text_input("Descripción", value=m["descripcion"], max_chars=120)
+        tipo = None
         if activo:
             st.caption(f"{activo}{' ' + m['simbolo'] if m.get('simbolo') else ''} · va siempre a «{m['categoria']}»")
-            categoria = m["categoria"]
-            tipo = None
         else:
-            opciones = sorted(set(categorias) | {m["categoria"]})
-            categoria = st.selectbox("Categoría", opciones, index=opciones.index(m["categoria"]))
-            tipo = st.segmented_control("Tipo", ["Gasto", "Ingreso"], default="Ingreso" if monto > 0 else "Gasto")
+            # Fuera del formulario: al cambiar el tipo, la lista de categorías cambia en el momento
+            tipo = st.segmented_control("Tipo", ["Gasto", "Ingreso"], default="Ingreso" if monto > 0 else "Gasto",
+                                        required=True, key=f"historial_tipo_{m['id']}")
+    with caja, st.form(key=f"editar_{m['id']}", border=False):
+        descripcion = st.text_input("Descripción", value=m["descripcion"], max_chars=120)
+        if activo:
+            categoria = m["categoria"]
+        else:
+            opciones = categorias_para(tipo, categorias) or ["Varios"]
+            elegida = m["categoria"] if m["categoria"] in opciones else opciones[0]
+            categoria = st.selectbox(f"Categoría ({'de ingresos' if tipo == 'Ingreso' else 'de gastos'})", opciones,
+                                     index=opciones.index(elegida), key=f"historial_categoria_{m['id']}_{tipo}")
         valor = st.number_input("Monto ($)", min_value=0.01, value=max(abs(monto), 0.01), step=1000.0, format="%.2f")
         fecha = st.date_input("Fecha", value=m["fecha_movimiento"], format="DD/MM/YYYY")
         cantidad = simbolo = None
